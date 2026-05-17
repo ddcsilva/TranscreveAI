@@ -1,0 +1,81 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "transcreve-ai"
+version = "0.1.0"
+description = "Plataforma desktop local-first de transcricao com Whisper, PySide6, faster-whisper, WhisperX, Silero VAD e FFmpeg."
+readme = "README.md"
+requires-python = ">=3.10,<3.13"
+license = { text = "MIT" }
+authors = [{ name = "TranscreveAi" }]
+
+# Stack principal. Versoes pinadas em ranges conservadores para evitar quebras silenciosas.
+# Observacoes:
+#   * faster-whisper e ctranslate2 nao tem wheels para Python 3.14 ate o momento. Use 3.11 ou 3.12.
+#   * torch e instalado a parte com o canal CUDA correto (ver README/setup.md).
+#   * whisperx, pyannote, faiss-cpu sao extras opcionais.
+dependencies = [
+    "PySide6>=6.7,<7.0",
+    "pydantic>=2.7,<3.0",
+    "pydantic-settings>=2.3,<3.0",
+    "python-dotenv>=1.0,<2.0",
+    "structlog>=24.1,<25.0",
+    "rich>=13.7,<14.0",
+    "numpy>=1.26,<3.0",
+    "soundfile>=0.12,<1.0",
+    "sounddevice>=0.4,<1.0",
+    "faster-whisper>=1.0.3,<2.0",
+    "anyio>=4.4,<5.0",
+]
+
+[project.optional-dependencies]
+gpu = [
+    # PyTorch deve ser instalado manualmente do indice CUDA. Ver docs/setup.md.
+]
+whisperx = [
+    "whisperx>=3.1,<4.0",
+]
+diarization = [
+    "pyannote.audio>=3.1,<4.0",
+]
+loopback = [
+    # Captura de audio do sistema no Windows via WASAPI loopback.
+    "soundcard>=0.4,<1.0",
+]
+ai = [
+    "faiss-cpu>=1.8,<2.0",
+]
+dev = [
+    "pytest>=8.2,<9.0",
+    "pytest-asyncio>=0.23,<1.0",
+    "pytest-cov>=5.0,<6.0",
+    "ruff>=0.5,<1.0",
+    "mypy>=1.10,<2.0",
+]
+
+[project.scripts]
+transcreve-ai = "app.main:main"
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+exclude = ["tests*", "docs*", "scripts*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "PL"]
+ignore = ["PLR0913"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+asyncio_mode = "auto"
+
+[tool.mypy]
+python_version = "3.11"
+strict = false
+ignore_missing_imports = true

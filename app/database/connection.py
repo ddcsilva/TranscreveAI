@@ -1,0 +1,46 @@
+"""Conexao SQLite com inicializacao idempotente."""
+from __future__ import annotations
+
+import sqlite3
+import threading
+from pathlib import Path
+
+from app.core.config import get_settings
+from app.core.logging import get_logger
+
+from .schema import SCHEMA_SQL, SCHEMA_VERSION
+
+log = get_logger(__name__)
+
+_lock = threading.Lock()
+
+
+def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
+    """Retorna uma conexao sqlite3 inicializada (schema garantido)."""
+    path = db_path or get_settings().database_path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    with _lock:
+        _ensure_schema(conn)
+    return conn
+
+
+def _ensure_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_SQL)
+    cur = conn.execute("SELECT value FROM schema_meta WHERE key = 'version'")
+    row = cur.fetchone()
+    if row is None:
+        conn.execute(
+            "INSERT INTO schema_meta(key, value) VALUES ('version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+        log.info("schema_initialized", version=SCHEMA_VERSION)
+    else:
+        existing = int(row["value"])
+        if existing != SCHEMA_VERSION:
+            log.warning(
+                "schema_version_mismatch",
+                existing=existing,
+                expected=SCHEMA_VERSION,
+            )

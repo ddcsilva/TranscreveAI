@@ -1,0 +1,1 @@
+"""Camada UI (PySide6)."""
