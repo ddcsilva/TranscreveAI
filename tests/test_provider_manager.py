@@ -1,0 +1,33 @@
+import pytest
+
+from app.core.config import Settings
+from app.providers.base import ProviderError
+from app.providers.local import LocalRealtimeProvider
+from app.providers.manager import ProviderManager
+from app.settings.profiles import Profile
+
+
+def _settings(**kw):
+    return Settings(_env_file=None, **kw)
+
+
+def test_manager_builds_local_for_balanced():
+    mgr = ProviderManager(_settings())
+    prov, cfg = mgr.build_realtime(Profile.BALANCED, "sid", lambda e: None)
+    assert isinstance(prov, LocalRealtimeProvider)
+    assert cfg.profile is Profile.BALANCED
+
+
+def test_manager_offline_safe_returns_local_even_with_key():
+    mgr = ProviderManager(_settings(deepgram_api_key="fake"))
+    prov, cfg = mgr.build_realtime(Profile.OFFLINE_SAFE, "sid", lambda e: None)
+    assert isinstance(prov, LocalRealtimeProvider)
+    assert cfg.allow_cloud is False
+
+
+def test_manager_ultra_realtime_without_key_fails_at_start():
+    mgr = ProviderManager(_settings(deepgram_api_key=None))
+    prov, _cfg = mgr.build_realtime(Profile.ULTRA_REALTIME, "sid", lambda e: None)
+    # Construir e permitido; start exige a chave.
+    with pytest.raises(ProviderError):
+        prov.start()

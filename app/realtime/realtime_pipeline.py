@@ -1,24 +1,26 @@
-"""Pipeline de tempo real: captura -> buffer -> transcricao periodica.
+"""Pipeline realtime baseado em providers (Local/Deepgram/Groq).
 
-Estrategia MVP: a cada ``window_seconds``, transcreve a janela acumulada com VAD
-e emite segmentos parciais. Para producao, considere chunking baseado em silencio
-detectado pelo Silero VAD standalone.
+Compatibilidade: a API `RealtimePipeline(params, on_segment, source, device, window_seconds)`
+foi preservada. Quando `profile` e fornecido, o provider e resolvido via `ProviderManager`;
+caso contrario, usa LocalRealtimeProvider com `params`.
 """
 from __future__ import annotations
 
 import threading
-import time
+import uuid
 from collections.abc import Callable
 
-import numpy as np
-
+from app.core.config import get_settings
 from app.core.events import SegmentEvent
 from app.core.logging import get_logger
-from app.transcription.engine import TranscriptionEngine
+from app.providers.base import RealtimeProvider, TranscriptEvent
+from app.providers.local import LocalRealtimeProvider
+from app.providers.manager import ProviderManager
+from app.realtime.stabilizer import TranscriptStabilizer
+from app.settings.profiles import Profile
 from app.transcription.schemas import TranscriptionParams
 
 from .capture import LoopbackCapture, MicrophoneCapture
-from .stream_buffer import StreamBuffer
 
 log = get_logger(__name__)
 
@@ -26,77 +28,114 @@ SegmentCb = Callable[[SegmentEvent], None]
 
 
 class RealtimePipeline:
-    """Pipeline em tempo real para microfone ou loopback."""
+    """Captura -> Provider -> Stabilizer -> SegmentEvent na UI."""
 
     def __init__(
         self,
         params: TranscriptionParams,
         on_segment: SegmentCb,
         *,
-        source: str = "mic",  # "mic" | "loopback"
+        source: str = "mic",
         device: int | None = None,
-        window_seconds: float = 5.0,
+        window_seconds: float = 1.5,
         max_buffer_seconds: float = 30.0,
+        profile: Profile | str | None = None,
+        provider: RealtimeProvider | None = None,
+        session_id: str | None = None,
+        repository: object | None = None,
     ) -> None:
         self.params = params
         self.on_segment = on_segment
         self.source = source
         self.device = device
-        self.window_seconds = window_seconds
-        self._buffer = StreamBuffer(max_buffer_seconds)
-        self._engine = TranscriptionEngine(params)
+        self.window_seconds = window_seconds  # mantido para compat; nao usado pelo provider
+        self.session_id = session_id or f"rt-{uuid.uuid4().hex[:8]}"
+        self._repository = repository
         self._stop = threading.Event()
-        self._consumer: threading.Thread | None = None
         self._capture: MicrophoneCapture | LoopbackCapture | None = None
-        self._job_id = "realtime"
-        self._next_index = 0
-        self._lock = threading.Lock()
+        self._stabilizer = TranscriptStabilizer(
+            job_id=self.session_id, on_segment=self._emit_segment
+        )
+
+        if provider is not None:
+            self._provider = provider
+            self._profile_cfg = None
+        elif profile is not None:
+            manager = ProviderManager(get_settings())
+            self._provider, self._profile_cfg = manager.build_realtime(
+                profile=profile,
+                session_id=self.session_id,
+                on_event=self._stabilizer.handle,
+                params_override=params,
+            )
+        else:
+            self._provider = LocalRealtimeProvider(
+                session_id=self.session_id,
+                on_event=self._stabilizer.handle,
+                params=params,
+                chunk_seconds=window_seconds,
+                overlap_seconds=0.3,
+                vad_enabled=params.vad_enabled,
+            )
+            self._profile_cfg = None
+
+    @property
+    def provider(self) -> RealtimeProvider:
+        return self._provider
+
+    def _emit_segment(self, ev: SegmentEvent) -> None:
+        try:
+            self.on_segment(ev)
+        finally:
+            if self._repository is not None:
+                try:
+                    self._repository.append_event(self.session_id, ev)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("rt_persist_failed", error=str(e))
 
     def start(self) -> None:
         self._stop.clear()
+        self._provider.start()
         if self.source == "loopback":
-            self._capture = LoopbackCapture(on_audio=self._buffer.write)
+            self._capture = LoopbackCapture(on_audio=self._provider.feed_audio)
         else:
-            self._capture = MicrophoneCapture(on_audio=self._buffer.write, device=self.device)
-        self._capture.start()
-        self._consumer = threading.Thread(target=self._loop, name="RTConsumer", daemon=True)
-        self._consumer.start()
-        log.info("realtime_started", source=self.source)
-
-    def _loop(self) -> None:
-        while not self._stop.is_set():
-            time.sleep(self.window_seconds)
-            audio = self._buffer.read_all()
-            if audio.size < 16000:  # menos de 1s -> ignora
-                continue
-            # faster-whisper aceita np.ndarray float32 mono a 16k diretamente
+            self._capture = MicrophoneCapture(
+                on_audio=self._provider.feed_audio, device=self.device
+            )
+        if self._repository is not None and self._profile_cfg is not None:
             try:
-                segments, _info = self._engine.transcribe(audio)  # type: ignore[arg-type]
+                self._repository.start_session(
+                    self.session_id,
+                    profile=self._profile_cfg.profile.value,
+                    provider=self._provider.name,
+                    model=self._profile_cfg.model,
+                    language=self.params.language,
+                    source=self.source,
+                )
             except Exception as e:  # noqa: BLE001
-                log.warning("realtime_transcribe_error", error=str(e))
-                continue
-            with self._lock:
-                for seg in segments:
-                    self.on_segment(
-                        SegmentEvent(
-                            job_id=self._job_id,
-                            index=self._next_index,
-                            start=seg.start,
-                            end=seg.end,
-                            text=seg.text,
-                            is_partial=True,
-                        )
-                    )
-                    self._next_index += 1
-            # Limpa buffer para nao re-transcrever (estrategia simples; trade-off de contexto)
-            self._buffer.clear()
+                log.warning("rt_session_persist_failed", error=str(e))
+        self._capture.start()
+        log.info(
+            "realtime_started",
+            source=self.source,
+            provider=self._provider.name,
+            session=self.session_id,
+        )
 
     def stop(self) -> None:
         self._stop.set()
         if self._capture is not None:
-            self._capture.stop()
-            self._capture = None
-        if self._consumer is not None:
-            self._consumer.join(timeout=3)
-            self._consumer = None
-        log.info("realtime_stopped")
+            try:
+                self._capture.stop()
+            finally:
+                self._capture = None
+        try:
+            self._provider.stop()
+        except Exception as e:  # noqa: BLE001
+            log.warning("provider_stop_error", error=str(e))
+        if self._repository is not None:
+            try:
+                self._repository.finish_session(self.session_id)
+            except Exception:  # noqa: BLE001
+                pass
+        log.info("realtime_stopped", session=self.session_id)

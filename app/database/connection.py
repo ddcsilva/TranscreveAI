@@ -38,9 +38,18 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         log.info("schema_initialized", version=SCHEMA_VERSION)
     else:
         existing = int(row["value"])
-        if existing != SCHEMA_VERSION:
+        if existing == SCHEMA_VERSION:
+            return
+        if existing < SCHEMA_VERSION:
+            # Migracao idempotente: as CREATE IF NOT EXISTS ja foram aplicadas acima.
+            conn.execute(
+                "UPDATE schema_meta SET value = ? WHERE key = 'version'",
+                (str(SCHEMA_VERSION),),
+            )
+            log.info("schema_migrated", from_version=existing, to_version=SCHEMA_VERSION)
+        else:
             log.warning(
-                "schema_version_mismatch",
+                "schema_version_mismatch_downgrade",
                 existing=existing,
                 expected=SCHEMA_VERSION,
             )

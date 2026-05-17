@@ -48,6 +48,14 @@ class Settings(BaseSettings):
 
     # --- Credenciais ---
     huggingface_token: str | None = Field(default=None, alias="HUGGINGFACE_TOKEN")
+    deepgram_api_key: str | None = Field(default=None, alias="DEEPGRAM_API_KEY")
+    groq_api_key: str | None = Field(default=None, alias="GROQ_API_KEY")
+
+    # --- Realtime / perfis ---
+    default_profile: Literal[
+        "economy", "balanced", "ultra_realtime", "premium_accuracy", "offline_safe"
+    ] = "balanced"
+    allow_cloud: bool = False  # opt-in global; perfil cloud sempre exige True
 
     @field_validator("language", mode="before")
     @classmethod

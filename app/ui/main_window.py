@@ -276,23 +276,55 @@ class MainWindow(QMainWindow):
 
     def _aba_tempo_real(self) -> QWidget:
         from app.realtime.capture import list_loopback_devices, list_microphones
+        from app.settings.profiles import all_profiles, get_profile
 
         w = QWidget()
         layout = QVBoxLayout(w)
         layout.setSpacing(8)
 
         aviso = QLabel(
-            "⚠️  O Modo Tempo Real transcreve janelas fixas de forma independente — sem contexto "
-            "entre janelas. Para máxima qualidade, prefira transcrever arquivos completos. "
-            "Recomenda-se modelo <b>small</b> ou <b>distil-large-v3</b>."
+            "🔴  <b>Modo Tempo Real (hibrido)</b> — providers plugaveis Local/Cloud. "
+            "O perfil <b>Balanced</b> usa <b>distil-large-v3</b> local (RTX recomendada). "
+            "<b>Ultra Realtime</b> exige opt-in cloud (Deepgram) e chave configurada."
         )
         aviso.setWordWrap(True)
         aviso.setObjectName("warningLabel")
         layout.addWidget(aviso)
 
-        caixa_cfg = QGroupBox("Configuração da Captura")
+        caixa_cfg = QGroupBox("Perfil e Captura")
         form = QFormLayout(caixa_cfg)
         form.setVerticalSpacing(8)
+
+        # Perfil operacional
+        self.rt_perfil = QComboBox()
+        for cfg in all_profiles():
+            self.rt_perfil.addItem(cfg.label, cfg.profile.value)
+        _sel_combo(self.rt_perfil, self.settings.default_profile)
+        self.rt_perfil.setToolTip(
+            "Economy        -> modelo pequeno, baixo consumo\n"
+            "Balanced       -> distil-large-v3 GPU, padrao RTX 4050 (recomendado)\n"
+            "Ultra Realtime -> Deepgram cloud, baixissima latencia (requer chave)\n"
+            "Premium        -> large-v3 local, maxima qualidade (latencia maior)\n"
+            "Offline Safe   -> cloud bloqueado mesmo com chave"
+        )
+        self.rt_perfil.currentIndexChanged.connect(self._ao_perfil_mudou)
+        form.addRow("Perfil:", self.rt_perfil)
+
+        self.rt_descricao_perfil = QLabel(get_profile(self.settings.default_profile).description)
+        self.rt_descricao_perfil.setWordWrap(True)
+        self.rt_descricao_perfil.setObjectName("noteLabel")
+        form.addRow(self.rt_descricao_perfil)
+
+        # Status credenciais cloud (sem expor a chave)
+        dg_status = "✅ chave configurada" if self.settings.deepgram_api_key else "⚪ chave nao configurada"
+        gq_status = "✅ chave configurada" if self.settings.groq_api_key else "⚪ chave nao configurada"
+        self.rt_cloud_status = QLabel(
+            f"Cloud: Deepgram {dg_status}  •  Groq {gq_status}  •  "
+            f"opt-in global: {'sim' if self.settings.allow_cloud else 'nao'}"
+        )
+        self.rt_cloud_status.setWordWrap(True)
+        self.rt_cloud_status.setObjectName("noteLabel")
+        form.addRow(self.rt_cloud_status)
 
         self.rt_fonte = QComboBox()
         self.rt_fonte.addItem("🎤  Microfone", "mic")
@@ -318,17 +350,6 @@ class MainWindow(QMainWindow):
         )
         lbl_lb.setWordWrap(True)
         form.addRow(lbl_lb)
-
-        self.rt_janela = QSpinBox()
-        self.rt_janela.setRange(2, 30)
-        self.rt_janela.setValue(5)
-        self.rt_janela.setSuffix(" segundos")
-        self.rt_janela.setToolTip(
-            "Tamanho de cada janela de áudio.\n"
-            "Menor = menos latência; maior = mais contexto.\n"
-            "Recomendado: 5–10 s."
-        )
-        form.addRow("Janela de captura:", self.rt_janela)
         layout.addWidget(caixa_cfg)
 
         btns = QHBoxLayout()
@@ -352,7 +373,19 @@ class MainWindow(QMainWindow):
         self.painel_rt.setPlaceholderText("A transcrição em tempo real aparecerá aqui…")
         lay_rt.addWidget(self.painel_rt)
         layout.addWidget(caixa_rt, stretch=1)
+        # Estado para atualizar in-place segmentos parciais por (job_id, index)
+        self._rt_blocos: dict[tuple[str, int], int] = {}
         return w
+
+    @Slot()
+    def _ao_perfil_mudou(self) -> None:
+        from app.settings.profiles import get_profile
+        codigo = self.rt_perfil.currentData() or "balanced"
+        try:
+            cfg = get_profile(codigo)
+            self.rt_descricao_perfil.setText(cfg.description)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ── Aba Configurações ────────────────────────────────────────────────
 
@@ -872,12 +905,40 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _ao_segmento(self, ev: SegmentEvent) -> None:
-        if ev.is_partial:
-            self.painel_rt.appendPlainText(f"[{ev.start:.1f}s]  {ev.text.strip()}")
-        else:
+        # Eventos batch (do worker) seguem para o painel de transcricao.
+        # Eventos realtime usam (job_id, index) para atualizar in-place.
+        if not getattr(self, "_rt_blocos", None) and not ev.is_partial:
             self.painel_transcricao.appendPlainText(
                 f"[{ev.start:.1f}s → {ev.end:.1f}s]  {ev.text.strip()}"
             )
+            return
+
+        key = (ev.job_id, ev.index)
+        prefix = "…" if ev.is_partial else "✓"
+        provider = f" <{ev.provider}>" if ev.provider else ""
+        linha = f"{prefix} [{ev.start:.1f}s]{provider}  {ev.text.strip()}"
+
+        doc = self.painel_rt.document()
+        if key in self._rt_blocos:
+            bloco = doc.findBlockByNumber(self._rt_blocos[key])
+            if bloco.isValid():
+                cursor = self.painel_rt.textCursor()
+                cursor.setPosition(bloco.position())
+                cursor.select(cursor.SelectionType.BlockUnderCursor)
+                # BlockUnderCursor inclui o \n anterior; em bloco 0 nao ha
+                cursor.removeSelectedText()
+                if self._rt_blocos[key] > 0:
+                    cursor.insertText("\n" + linha)
+                else:
+                    cursor.insertText(linha)
+                return
+        # Bloco novo
+        if doc.isEmpty():
+            self.painel_rt.setPlainText(linha)
+            self._rt_blocos[key] = 0
+        else:
+            self.painel_rt.appendPlainText(linha)
+            self._rt_blocos[key] = doc.blockCount() - 1
 
     def _atualizar_idioma_duracao(self, job_id: str, lin: int) -> None:
         try:
@@ -906,22 +967,44 @@ class MainWindow(QMainWindow):
     # ════════════════════════════════════════════════════════════════════════
 
     def _ao_rt_iniciar(self) -> None:
+        from app.database.connection import get_connection
+        from app.database.realtime_repo import RealtimeRepository
+        from app.providers.base import ProviderError
         from app.realtime.realtime_pipeline import RealtimePipeline
+        from app.settings.profiles import Profile, get_profile
 
         fonte = self.rt_fonte.currentData() or "mic"
         disp = self.rt_dispositivo.currentData() if fonte == "mic" else None
+        profile_code = self.rt_perfil.currentData() or self.settings.default_profile
         try:
+            cfg = get_profile(profile_code)
+            if cfg.allow_cloud and not self.settings.allow_cloud:
+                resp = QMessageBox.question(
+                    self, "Modo Cloud",
+                    f"O perfil <b>{cfg.label}</b> envia áudio para a nuvem ({cfg.provider}).\n\n"
+                    "Sua sessão será transmitida ao provider. Deseja continuar?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if resp != QMessageBox.StandardButton.Yes:
+                    return
+            self._rt_blocos = {}
+            repo = RealtimeRepository(get_connection())
+            params = self._construir_params()
             self._pipeline_rt = RealtimePipeline(
-                params=self._construir_params(),
+                params=params,
                 on_segment=self._ao_segmento,
                 source=fonte,
                 device=disp,
-                window_seconds=float(self.rt_janela.value()),
+                profile=Profile(profile_code),
+                repository=repo,
             )
             self._pipeline_rt.start()
             self.rt_btn_iniciar.setEnabled(False)
             self.rt_btn_parar.setEnabled(True)
-            self._log(f"🔴  Tempo real iniciado (fonte: {fonte})")
+            self._log(f"🔴  Tempo real iniciado (perfil: {cfg.label}, fonte: {fonte})")
+        except ProviderError as e:
+            QMessageBox.critical(self, "Provider indisponível", str(e))
         except Exception as e:  # noqa: BLE001
             QMessageBox.critical(self, "Erro ao Iniciar Captura", str(e))
 

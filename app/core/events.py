@@ -48,6 +48,15 @@ class LogEvent:
 
 @dataclass(frozen=True, slots=True)
 class SegmentEvent:
+    """Evento de segmento transcrito (offline ou realtime).
+
+    Campos novos sao opcionais para preservar compatibilidade com o pipeline offline:
+    - ``provider``: identificador do provider que emitiu (ex.: ``"local"``, ``"deepgram"``).
+    - ``is_final``: ``True`` quando o texto e definitivo; complementa ``is_partial``.
+    - ``revision``: contador monotonico de revisoes do mesmo ``index`` (UI atualiza in-place).
+    - ``confidence``: 0.0..1.0 quando o provider expoe.
+    """
+
     job_id: str
     index: int
     start: float
@@ -55,6 +64,10 @@ class SegmentEvent:
     text: str
     speaker: str | None = None
     is_partial: bool = False
+    provider: str | None = None
+    is_final: bool = False
+    revision: int = 0
+    confidence: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

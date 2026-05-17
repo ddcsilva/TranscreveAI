@@ -12,7 +12,7 @@ Foco: máxima performance local em GPU NVIDIA (CUDA + float16), com fallback seg
 - **Fila de jobs** com progresso em tempo real, cancelamento e histórico persistente
 - **Diarização opcional** (identifica "quem está falando") via WhisperX / pyannote
 - **Exportação em múltiplos formatos:** TXT, Markdown, JSON, SRT e VTT
-- **Tempo real via microfone** com VAD (Voice Activity Detection)
+- **Tempo real híbrido (local/cloud)** com providers plugáveis e 5 perfis operacionais (Economy → Ultra Realtime). Veja [docs/hybrid-realtime.md](docs/hybrid-realtime.md).
 - **Histórico** completo em SQLite (WAL mode)
 - **UI responsiva:** a interface nunca trava — processamento em QThread dedicado
 - **Drag & drop** de arquivos direto na tabela de jobs

@@ -27,6 +27,17 @@ def main() -> int:
 
     window = MainWindow()
     window.show()
+
+    # Centraliza na tela disponivel (respeita taskbar)
+    screen = app.primaryScreen()
+    if screen:
+        ag = screen.availableGeometry()
+        wg = window.frameGeometry()
+        window.move(
+            ag.left() + (ag.width() - wg.width()) // 2,
+            ag.top() + (ag.height() - wg.height()) // 2,
+        )
+
     return app.exec()
 
 

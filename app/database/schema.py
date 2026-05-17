@@ -1,7 +1,7 @@
 """Schema SQLite versionado e idempotente."""
 from __future__ import annotations
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -90,5 +90,49 @@ CREATE TABLE IF NOT EXISTS watch_folders (
     path TEXT NOT NULL UNIQUE,
     enabled INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ─── Realtime (schema v2) ────────────────────────────────────────────────
+CREATE TABLE IF NOT EXISTS realtime_sessions (
+    id TEXT PRIMARY KEY,
+    profile TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT,
+    language TEXT,
+    source TEXT,                         -- mic | loopback | mix
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    status TEXT NOT NULL DEFAULT 'running',
+    notes TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_rts_started ON realtime_sessions(started_at);
+
+CREATE TABLE IF NOT EXISTS realtime_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES realtime_sessions(id) ON DELETE CASCADE,
+    seg_index INTEGER NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    start_sec REAL NOT NULL,
+    end_sec REAL NOT NULL,
+    text TEXT NOT NULL,
+    is_partial INTEGER NOT NULL DEFAULT 0,
+    is_final INTEGER NOT NULL DEFAULT 0,
+    speaker TEXT,
+    confidence REAL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_rte_session ON realtime_events(session_id);
+CREATE INDEX IF NOT EXISTS idx_rte_session_index ON realtime_events(session_id, seg_index);
+
+CREATE TABLE IF NOT EXISTS provider_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL,
+    kind TEXT NOT NULL,                  -- realtime | batch
+    session_id TEXT,
+    job_id TEXT,
+    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TEXT,
+    status TEXT,
+    error TEXT
 );
 """

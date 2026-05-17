@@ -10,13 +10,14 @@ from app.database.repositories import (
     MediaRepository,
     SegmentRepository,
 )
+from app.database.schema import SCHEMA_VERSION
 
 
 def test_schema_initializes_idempotently(tmp_db_path: Path) -> None:
     conn1 = get_connection(tmp_db_path)
     conn2 = get_connection(tmp_db_path)
     cur = conn2.execute("SELECT value FROM schema_meta WHERE key='version'")
-    assert cur.fetchone()["value"] == "1"
+    assert cur.fetchone()["value"] == str(SCHEMA_VERSION)
     conn1.close()
     conn2.close()
 
