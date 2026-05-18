@@ -52,6 +52,7 @@ cloud = [
 ]
 ai = [
     "faiss-cpu>=1.8,<2.0",
+    "google-genai>=1.0,<2.0",
 ]
 dev = [
     "pytest>=8.2,<9.0",

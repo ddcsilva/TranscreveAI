@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     ollama_max_concurrent: int = Field(default=2, ge=1, le=8)
     auto_insights: bool = False  # gerar insights automaticamente ao finalizar sessão
 
+    # --- LLM Provider (camada semântica) ---
+    llm_provider: Literal["ollama", "gemini"] = "ollama"
+
+    # --- Gemini (cloud opcional) ---
+    gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
+    gemini_model: str = "gemini-2.5-flash-preview-05-20"
+    gemini_timeout_sec: float = Field(default=60.0, ge=5.0)
+
     @field_validator("language", mode="before")
     @classmethod
     def _empty_language_to_none(cls, v: object) -> object:

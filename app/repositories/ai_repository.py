@@ -27,28 +27,33 @@ class AIRepository:
         """Persiste chunk summaries + final summary de um SummarizationResult.
 
         Substitui registros anteriores da mesma sessão/source_type (idempotente).
+        Usa ``executemany`` para inserir todos os chunks em uma única transação.
         """
         now = datetime.now(timezone.utc).isoformat()
+        chunk_rows = [
+            (
+                uuid.uuid4().hex,
+                result.session_id,
+                result.source_type,
+                cs.chunk_id,
+                cs.content,
+                result.model_used,
+                now,
+            )
+            for cs in result.chunk_summaries
+        ]
         self.conn.execute("BEGIN")
         try:
             self.conn.execute(
                 "DELETE FROM ai_summaries WHERE session_id = ? AND source_type = ?",
                 (result.session_id, result.source_type),
             )
-            for cs in result.chunk_summaries:
-                self.conn.execute(
+            if chunk_rows:
+                self.conn.executemany(
                     """INSERT INTO ai_summaries
                        (id, session_id, source_type, chunk_id, summary_type, content, model_used, created_at)
                        VALUES (?, ?, ?, ?, 'chunk', ?, ?, ?)""",
-                    (
-                        uuid.uuid4().hex,
-                        result.session_id,
-                        result.source_type,
-                        cs.chunk_id,
-                        cs.content,
-                        result.model_used,
-                        now,
-                    ),
+                    chunk_rows,
                 )
             self.conn.execute(
                 """INSERT INTO ai_summaries
@@ -107,17 +112,21 @@ class AIRepository:
     ) -> None:
         """Persiste tópicos. Substitui registros anteriores (idempotente)."""
         now = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (uuid.uuid4().hex, session_id, source_type, t.topic, t.relevance, now)
+            for t in topics
+        ]
         self.conn.execute("BEGIN")
         try:
             self.conn.execute(
                 "DELETE FROM ai_topics WHERE session_id = ? AND source_type = ?",
                 (session_id, source_type),
             )
-            for t in topics:
-                self.conn.execute(
+            if rows:
+                self.conn.executemany(
                     """INSERT INTO ai_topics(id, session_id, source_type, topic, relevance, created_at)
                        VALUES (?, ?, ?, ?, ?, ?)""",
-                    (uuid.uuid4().hex, session_id, source_type, t.topic, t.relevance, now),
+                    rows,
                 )
             self.conn.execute("COMMIT")
         except Exception:
@@ -142,28 +151,32 @@ class AIRepository:
     ) -> None:
         """Persiste highlights. Substitui registros anteriores (idempotente)."""
         now = datetime.now(timezone.utc).isoformat()
+        rows = [
+            (
+                uuid.uuid4().hex,
+                session_id,
+                source_type,
+                h.start_seconds,
+                h.end_seconds,
+                h.content,
+                h.importance,
+                now,
+            )
+            for h in highlights
+        ]
         self.conn.execute("BEGIN")
         try:
             self.conn.execute(
                 "DELETE FROM ai_highlights WHERE session_id = ? AND source_type = ?",
                 (session_id, source_type),
             )
-            for h in highlights:
-                self.conn.execute(
+            if rows:
+                self.conn.executemany(
                     """INSERT INTO ai_highlights
                        (id, session_id, source_type, start_seconds, end_seconds,
                         content, importance, created_at)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (
-                        uuid.uuid4().hex,
-                        session_id,
-                        source_type,
-                        h.start_seconds,
-                        h.end_seconds,
-                        h.content,
-                        h.importance,
-                        now,
-                    ),
+                    rows,
                 )
             self.conn.execute("COMMIT")
         except Exception:

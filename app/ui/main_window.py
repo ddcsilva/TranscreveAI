@@ -222,7 +222,8 @@ class MainWindow(QMainWindow):
         self.abas.addTab(self._aba_configuracoes(), "⚙  Configurações")
         # Aba de histórico — inserida no final para não alterar índices existentes
         from app.ui.widgets.session_history import SessionHistoryWidget
-        self.abas.addTab(SessionHistoryWidget(), "📋  Sessões")
+        self._session_history = SessionHistoryWidget()
+        self.abas.addTab(self._session_history, "📋  Sessões")
         layout.addWidget(self.abas, stretch=3)
 
         caixa_log = QGroupBox("Atividade")
@@ -953,6 +954,13 @@ class MainWindow(QMainWindow):
             self._atualizar_idioma_duracao(ev.job_id, lin)
             self._ao_selecao_mudou()
             self._log(f"✅  Concluído: job {ev.job_id[:8]}")
+            # Auto-insights: dispara pipeline semântico se habilitado
+            if getattr(self.settings, "auto_insights", False):
+                try:
+                    self._session_history.request_auto_insights(ev.job_id, "batch")
+                    self._log(f"✨  Auto-insights iniciado para {ev.job_id[:8]}")
+                except Exception as exc:  # noqa: BLE001
+                    self._log(f"⚠  Auto-insights falhou: {exc}")
         elif ev.status == JobStatus.RUNNING:
             self._log(f"⚙️   Processando: job {ev.job_id[:8]}")
         elif ev.error:

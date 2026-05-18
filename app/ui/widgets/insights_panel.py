@@ -1,7 +1,7 @@
 """Painel de Insights: Resumo, Tópicos e Destaques de uma sessão."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, Slot
+from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -57,6 +58,8 @@ class InsightsPanel(QWidget):
     """
 
     generate_requested = Signal(str, str)  # (session_id, source_type)
+    cancel_requested = Signal(str)         # session_id
+    check_db_requested = Signal(str, str)  # (session_id, source_type)
 
     _STATE_IDLE       = 0
     _STATE_PROCESSING = 1
@@ -66,6 +69,13 @@ class InsightsPanel(QWidget):
         super().__init__(parent)
         self._session_id: str | None = None
         self._source_type: str | None = None
+        # Pulse timer mostra "Aguardando IA carregar o modelo… (Ns)"
+        # enquanto não recebemos progress real (stage != 'chunking' OU progress > 0.10).
+        self._waiting_seconds = 0
+        self._waiting_for_llm = False
+        self._waiting_timer = QTimer(self)
+        self._waiting_timer.setInterval(1000)
+        self._waiting_timer.timeout.connect(self._tick_waiting)
         self._build_ui()
 
     # ── API pública ──────────────────────────────────────────────────────────
@@ -74,10 +84,31 @@ class InsightsPanel(QWidget):
         """Carrega estado para *session_id*: mostra insights ou estado idle."""
         self._session_id = session_id
         self._source_type = source_type
-        self._check_db()
+        # estado neutro enquanto aguarda resposta assíncrona da check_db
+        self._lbl_idle.setText("Verificando insights existentes…")
+        self._btn_gerar.setEnabled(False)
+        self._stack.setCurrentIndex(self._STATE_IDLE)
+        # solicita verificação assíncrona ao worker
+        self.check_db_requested.emit(session_id, source_type)
+
+    @Slot(str, bool)
+    def apply_check_result(self, session_id: str, has_insights: bool) -> None:
+        """Resposta da verificação assíncrona disparada por ``load_session``."""
+        if session_id != self._session_id:
+            return
+        if has_insights:
+            self._load_and_show()
+        else:
+            self._lbl_idle.setText(
+                "Insights ainda não gerados para esta sessão.\n"
+                "Clique em 'Gerar Insights' para analisar com IA."
+            )
+            self._btn_gerar.setEnabled(True)
+            self._stack.setCurrentIndex(self._STATE_IDLE)
 
     def clear(self) -> None:
         """Limpa o painel (sem sessão ativa)."""
+        self._stop_waiting_pulse()
         self._session_id = None
         self._source_type = None
         self._lbl_idle.setText("Selecione uma sessão para gerar insights.")
@@ -90,6 +121,11 @@ class InsightsPanel(QWidget):
     def apply_progress(self, ev: InsightProgressEvent) -> None:
         if ev.session_id != self._session_id:
             return
+        # Para o pulse assim que recebemos progresso "real" do pipeline
+        # (qualquer stage diferente de 'chunking', ou chunking com progress > 0.10).
+        is_real = ev.stage != "chunking" or ev.progress > 0.10
+        if is_real:
+            self._stop_waiting_pulse()
         label = _STAGE_LABELS.get(ev.stage, ev.stage)
         self._lbl_progresso.setText(ev.message or label)
         self._progress_bar.setValue(int(ev.progress * 100))
@@ -99,12 +135,14 @@ class InsightsPanel(QWidget):
     def apply_ready(self, ev: InsightsReadyEvent) -> None:
         if ev.session_id != self._session_id:
             return
+        self._stop_waiting_pulse()
         self._load_and_show()
 
     @Slot(str, str)
     def apply_error(self, session_id: str, msg: str) -> None:
         if session_id != self._session_id:
             return
+        self._stop_waiting_pulse()
         self._lbl_idle.setText(f"⚠  Erro ao gerar insights:\n{msg}")
         self._btn_gerar.setEnabled(True)
         self._stack.setCurrentIndex(self._STATE_IDLE)
@@ -163,12 +201,21 @@ class InsightsPanel(QWidget):
         self._lbl_progresso = QLabel("")
         self._lbl_progresso.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self._btn_cancelar = QPushButton("✕  Cancelar")
+        self._btn_cancelar.setToolTip("Cancela o processamento em andamento.")
+        self._btn_cancelar.clicked.connect(self._ao_cancelar)
+
         lay_proc.addWidget(lbl_proc_titulo)
         lay_proc.addWidget(self._progress_bar)
         lay_proc.addWidget(self._lbl_progresso)
+        lay_proc.addWidget(self._btn_cancelar, alignment=Qt.AlignmentFlag.AlignCenter)
         self._stack.addWidget(proc_w)
 
-        # ── Page 2: pronto ────────────────────────────────────────────────────
+        # ── Page 2: pronto (scroll para conteúdos longos) ─────────────────────
+        ready_scroll = QScrollArea()
+        ready_scroll.setWidgetResizable(True)
+        ready_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+
         ready_w = QWidget()
         lay_ready = QVBoxLayout(ready_w)
         lay_ready.setContentsMargins(4, 4, 4, 4)
@@ -217,7 +264,8 @@ class InsightsPanel(QWidget):
         lay_h.addWidget(self._lst_destaques)
         lay_ready.addWidget(grp_hl)
 
-        self._stack.addWidget(ready_w)
+        ready_scroll.setWidget(ready_w)
+        self._stack.addWidget(ready_scroll)
 
     # ── Slots privados ────────────────────────────────────────────────────────
 
@@ -227,7 +275,17 @@ class InsightsPanel(QWidget):
             self._progress_bar.setValue(0)
             self._lbl_progresso.setText("Iniciando…")
             self._stack.setCurrentIndex(self._STATE_PROCESSING)
+            self._start_waiting_pulse()
             self.generate_requested.emit(self._session_id, self._source_type)
+
+    @Slot()
+    def _ao_cancelar(self) -> None:
+        if not self._session_id:
+            return
+        self._stop_waiting_pulse()
+        self._lbl_progresso.setText("Cancelando…")
+        self._btn_cancelar.setEnabled(False)
+        self.cancel_requested.emit(self._session_id)
 
     @Slot()
     def _ao_regenerar(self) -> None:
@@ -241,30 +299,36 @@ class InsightsPanel(QWidget):
             log.warning("insights_panel.delete_failed", exc=str(exc))
         self._progress_bar.setValue(0)
         self._lbl_progresso.setText("Iniciando…")
+        self._btn_cancelar.setEnabled(True)
         self._stack.setCurrentIndex(self._STATE_PROCESSING)
+        self._start_waiting_pulse()
         if self._source_type:
             self.generate_requested.emit(self._session_id, self._source_type)
 
-    # ── Helpers ───────────────────────────────────────────────────────────────
+    # ── Pulse "Aguardando IA carregar o modelo" ──────────────────────────────
 
-    def _check_db(self) -> None:
-        if not self._session_id:
+    def _start_waiting_pulse(self) -> None:
+        self._waiting_seconds = 0
+        self._waiting_for_llm = True
+        self._btn_cancelar.setEnabled(True)
+        self._tick_waiting()
+        self._waiting_timer.start()
+
+    def _stop_waiting_pulse(self) -> None:
+        if self._waiting_timer.isActive():
+            self._waiting_timer.stop()
+        self._waiting_for_llm = False
+
+    @Slot()
+    def _tick_waiting(self) -> None:
+        if not self._waiting_for_llm:
             return
-        try:
-            from app.database.connection import get_connection
-            from app.repositories.ai_repository import AIRepository
-            if AIRepository(get_connection()).insights_ready(self._session_id):
-                self._load_and_show()
-                return
-        except Exception as exc:  # noqa: BLE001
-            log.warning("insights_panel.check_db_failed", exc=str(exc))
-
-        self._lbl_idle.setText(
-            "Insights ainda não gerados para esta sessão.\n"
-            "Clique em 'Gerar Insights' para analisar com IA local."
+        self._waiting_seconds += 1
+        self._lbl_progresso.setText(
+            f"🔄 Aguardando IA carregar o modelo… ({self._waiting_seconds}s)"
         )
-        self._btn_gerar.setEnabled(True)
-        self._stack.setCurrentIndex(self._STATE_IDLE)
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
 
     def _load_and_show(self) -> None:
         if not self._session_id:

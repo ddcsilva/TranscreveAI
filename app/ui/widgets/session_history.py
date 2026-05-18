@@ -337,6 +337,12 @@ class SessionHistoryWidget(QWidget):
         self._insights_panel.generate_requested.connect(
             self._semantic_worker.generate_insights
         )
+        self._insights_panel.cancel_requested.connect(
+            self._semantic_worker.cancel_insights
+        )
+        self._insights_panel.check_db_requested.connect(
+            self._semantic_worker.check_insights
+        )
         self._semantic_worker.insight_progress.connect(
             self._insights_panel.apply_progress
         )
@@ -345,6 +351,9 @@ class SessionHistoryWidget(QWidget):
         )
         self._semantic_worker.insights_error.connect(
             self._insights_panel.apply_error
+        )
+        self._semantic_worker.insights_check_result.connect(
+            self._insights_panel.apply_check_result
         )
         detail_tabs.addTab(self._insights_panel, "✨  Insights")
 
@@ -530,6 +539,20 @@ class SessionHistoryWidget(QWidget):
             self._ao_excluir()
 
     # ── Ciclo de vida ─────────────────────────────────────────────────────
+
+    @Slot(str, str)
+    def request_auto_insights(self, session_id: str, source_type: str) -> None:
+        """Dispara geração automática de insights ao concluir uma sessão.
+
+        Chamado pela MainWindow quando ``settings.auto_insights = True``.
+        Não toca em UI; o painel só reage se a sessão estiver selecionada.
+        """
+        log.info(
+            "session_history.auto_insights",
+            session_id=session_id,
+            source_type=source_type,
+        )
+        self._semantic_worker.generate_insights(session_id, source_type)
 
     @Slot()
     def _cleanup_thread(self) -> None:

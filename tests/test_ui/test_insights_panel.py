@@ -157,7 +157,11 @@ def test_gerar_button_no_session_does_nothing(panel: InsightsPanel) -> None:
 # ── load_session com DB vazio (sem mock — usa get_connection()) ───────────────
 
 def test_load_session_no_db_goes_idle(panel: InsightsPanel, tmp_path) -> None:
-    """Quando não há insights no DB, o painel deve ficar idle com botão habilitado."""
+    """Quando não há insights no DB, o painel deve ficar idle com botão habilitado.
+
+    Após o refactor, ``load_session`` emite ``check_db_requested`` e aguarda
+    ``apply_check_result(session_id, has_insights=False)`` para liberar o botão.
+    """
     import os
 
     # Aponta para DB temporário (sem dados)
@@ -167,6 +171,8 @@ def test_load_session_no_db_goes_idle(panel: InsightsPanel, tmp_path) -> None:
         import app.core.config as cfg_mod
         reload(cfg_mod)
         panel.load_session("sess-novo", "batch")
+        # Simula a resposta assíncrona do SemanticWorker (DB vazio → False)
+        panel.apply_check_result("sess-novo", False)
         assert panel._stack.currentIndex() == _STATE_IDLE
         assert panel._btn_gerar.isEnabled()
     finally:

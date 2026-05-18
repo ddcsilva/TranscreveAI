@@ -17,9 +17,10 @@ from app.prompts.merge_summarizer import build_merge_prompt
 
 log = get_logger(__name__)
 
-# Quantos chunk-summaries são mesclados em um único prompt de merge.
-# Com MERGE_BATCH=6, 36 chunks são reduzidos em 2 rounds; 216 em 3 rounds.
-_MERGE_BATCH = 6
+# Default: quantos chunk-summaries são mesclados em um único prompt de merge.
+# Com MERGE_BATCH=4, 16 chunks são reduzidos em 2 rounds; 64 em 3 rounds.
+# Configurável via SummarizationPipeline(merge_batch=...).
+_DEFAULT_MERGE_BATCH = 4
 
 
 @dataclass
@@ -67,11 +68,13 @@ class SummarizationPipeline:
         max_concurrent: int = 2,
         model_name: str = "unknown",
         on_progress: Callable[[InsightProgressEvent], None] | None = None,
+        merge_batch: int = _DEFAULT_MERGE_BATCH,
     ) -> None:
         self._llm = llm
         self._sem = asyncio.Semaphore(max_concurrent)
         self._model_name = model_name
         self._on_progress = on_progress
+        self._merge_batch = max(2, int(merge_batch))
 
     # ── Ponto de entrada ────────────────────────────────────────────────────
 
@@ -123,6 +126,13 @@ class SummarizationPipeline:
             nonlocal done_count
             if job.is_cancelled():
                 return
+            # Sinaliza imediatamente que o chunk entrou na fila (antes do semáforo)
+            self._emit(
+                job,
+                "summarizing_chunks",
+                max(0.01, (done_count / total) * 0.55),
+                f"Aguardando LLM para trecho {idx + 1}/{total}…",
+            )
             async with self._sem:
                 if job.is_cancelled():
                     return
@@ -156,8 +166,8 @@ class SummarizationPipeline:
                 raise asyncio.CancelledError("job cancelado durante merge")
             round_num += 1
             batches = [
-                summaries[i : i + _MERGE_BATCH]
-                for i in range(0, len(summaries), _MERGE_BATCH)
+                summaries[i : i + self._merge_batch]
+                for i in range(0, len(summaries), self._merge_batch)
             ]
             new_summaries: list[str] = []
             for batch in batches:
