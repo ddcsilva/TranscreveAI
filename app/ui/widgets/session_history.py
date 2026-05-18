@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSplitter,
+    QTabWidget,
     QTableView,
     QTextEdit,
     QVBoxLayout,
@@ -36,6 +37,8 @@ from PySide6.QtWidgets import (
 from app.core.config import get_settings
 from app.core.logging import get_logger
 from app.database.session_service import SessionDetail, SessionRow, SessionService
+from app.ui.widgets.insights_panel import InsightsPanel
+from app.workers.semantic_worker import SemanticWorker
 
 log = get_logger(__name__)
 
@@ -216,6 +219,7 @@ class SessionHistoryWidget(QWidget):
         super().__init__(parent)
         self._current_row: SessionRow | None = None
         self._setup_worker()
+        self._setup_semantic_worker()
         self._build_ui()
         # Carga inicial (depois que a thread começa)
         self._trigger_load("")
@@ -247,6 +251,11 @@ class SessionHistoryWidget(QWidget):
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self._cleanup_thread)
+
+    # ── Setup do SemanticWorker ───────────────────────────────────────────
+
+    def _setup_semantic_worker(self) -> None:
+        self._semantic_worker = SemanticWorker(self)
 
     # ── Construção da UI ──────────────────────────────────────────────────
 
@@ -288,9 +297,13 @@ class SessionHistoryWidget(QWidget):
         self._tabela.customContextMenuRequested.connect(self._ao_menu_contexto)
         splitter.addWidget(self._tabela)
 
-        # Painel de detalhe
-        caixa_det = QGroupBox("Detalhe da Sessão")
-        lay_det = QVBoxLayout(caixa_det)
+        # Painel de detalhe — QTabWidget com abas Segmentos + Insights
+        detail_tabs = QTabWidget()
+
+        # ── Aba Segmentos ─────────────────────────────────────────────────
+        seg_w = QWidget()
+        lay_det = QVBoxLayout(seg_w)
+        lay_det.setContentsMargins(4, 4, 4, 4)
         self._lbl_titulo = QLabel(
             "Dê um duplo clique em uma sessão para ver os segmentos."
         )
@@ -317,9 +330,26 @@ class SessionHistoryWidget(QWidget):
         lay_det.addWidget(self._lbl_titulo)
         lay_det.addWidget(self._txt_segmentos)
         lay_det.addLayout(btns_det)
-        splitter.addWidget(caixa_det)
+        detail_tabs.addTab(seg_w, "📝  Segmentos")
 
-        splitter.setSizes([400, 220])
+        # ── Aba Insights ──────────────────────────────────────────────────
+        self._insights_panel = InsightsPanel()
+        self._insights_panel.generate_requested.connect(
+            self._semantic_worker.generate_insights
+        )
+        self._semantic_worker.insight_progress.connect(
+            self._insights_panel.apply_progress
+        )
+        self._semantic_worker.insights_ready.connect(
+            self._insights_panel.apply_ready
+        )
+        self._semantic_worker.insights_error.connect(
+            self._insights_panel.apply_error
+        )
+        detail_tabs.addTab(self._insights_panel, "✨  Insights")
+
+        splitter.addWidget(detail_tabs)
+        splitter.setSizes([400, 260])
         layout.addWidget(splitter, stretch=1)
 
         # Barra de status
@@ -386,6 +416,7 @@ class SessionHistoryWidget(QWidget):
         )
         self._btn_reexportar.setEnabled(bool(detail.segments))
         self._btn_excluir.setEnabled(True)
+        self._insights_panel.load_session(r.source_id, r.source_type)
         log.debug("session_history.detail_loaded", n_segs=len(detail.segments))
 
     @Slot(str)
@@ -461,6 +492,7 @@ class SessionHistoryWidget(QWidget):
         self._txt_segmentos.clear()
         self._btn_reexportar.setEnabled(False)
         self._btn_excluir.setEnabled(False)
+        self._insights_panel.clear()
         log.info(
             "session_history.delete_done",
             source_type=source_type,
@@ -504,6 +536,7 @@ class SessionHistoryWidget(QWidget):
         if self._thread.isRunning():
             self._thread.quit()
             self._thread.wait(2000)
+        self._semantic_worker.stop()
 
     def closeEvent(self, event) -> None:  # noqa: N802
         self._cleanup_thread()

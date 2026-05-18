@@ -1,4 +1,4 @@
-"""Testes de schema v3: FTS5, triggers, session_summaries."""
+"""Testes de schema v4: FTS5, triggers, session_summaries, tabelas AI."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -10,13 +10,13 @@ from app.database.schema import SCHEMA_VERSION
 
 
 def test_schema_version_is_3() -> None:
-    assert SCHEMA_VERSION == 3
+    assert SCHEMA_VERSION == 4
 
 
 def test_schema_creates_version_3(tmp_db_path: Path) -> None:
     conn = get_connection(tmp_db_path)
     row = conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()
-    assert row["value"] == "3"
+    assert row["value"] == "4"
     conn.close()
 
 
@@ -145,10 +145,10 @@ def test_migration_v2_to_v3_backfills_fts(tmp_db_path: Path, sample_result) -> N
     raw.execute("DELETE FROM segments_fts")
     raw.close()
 
-    # Abre com get_connection — deve migrar para v3 e popular FTS
+    # Abre com get_connection — deve migrar para v4 e popular FTS
     conn = get_connection(tmp_db_path)
     version = conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()["value"]
-    assert version == "3"
+    assert version == "4"
 
     hits = conn.execute(
         "SELECT rowid FROM segments_fts WHERE segments_fts MATCH 'legado'"
