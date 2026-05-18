@@ -55,7 +55,6 @@ class ProviderManager:
                     params=params,
                     chunk_seconds=cfg.chunk_seconds,
                     overlap_seconds=cfg.overlap_seconds,
-                    vad_enabled=cfg.vad_enabled,
                 ),
                 cfg,
             )

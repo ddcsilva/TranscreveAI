@@ -1,15 +1,19 @@
 """Engine ASR baseado em faster-whisper. Encapsula chamada e materializacao."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Union
+
+import numpy as np
 
 from app.core.logging import get_logger
 from app.transcription.model_manager import get_model_manager
 from app.transcription.schemas import Segment, TranscriptionParams, Word
 
 log = get_logger(__name__)
+
+AudioInput = Union[Path, str, np.ndarray]
 
 
 class TranscriptionEngine:
@@ -25,13 +29,14 @@ class TranscriptionEngine:
 
     def transcribe(
         self,
-        audio_path: Path | str,
+        audio_path: AudioInput,
         *,
         on_progress: Callable[[float, str], None] | None = None,
         on_segment: Callable[[Segment], None] | None = None,
     ) -> tuple[list[Segment], dict[str, Any]]:
         """Executa transcricao. Retorna (segmentos materializados, info).
 
+        Aceita caminho de arquivo (Path/str) ou numpy array float32 mono 16 kHz.
         ``info`` contem ``language``, ``language_probability``, ``duration``.
         """
         model = self._load_model()
@@ -48,8 +53,12 @@ class TranscriptionEngine:
             language=self.params.language,
         )
 
+        # faster-whisper aceita str/Path ou np.ndarray diretamente.
+        # Converter para str so quando for caminho de arquivo.
+        audio_input: Any = audio_path if isinstance(audio_path, np.ndarray) else str(audio_path)
+
         segments_iter, info = model.transcribe(
-            str(audio_path),
+            audio_input,
             language=self.params.language,
             task=self.params.task,
             beam_size=self.params.beam_size,

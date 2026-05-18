@@ -27,7 +27,7 @@ def test_local_provider_emits_events_for_each_chunk():
 
     prov = LocalRealtimeProvider(
         session_id="s", on_event=events.append, params=params,
-        chunk_seconds=1.0, overlap_seconds=0.0, vad_enabled=False,
+        chunk_seconds=1.0, overlap_seconds=0.0,
         engine_factory=lambda p: _FakeEngine(p, texts=("a", "b", "c")),
     )
     prov.start()
@@ -45,20 +45,21 @@ def test_local_provider_emits_events_for_each_chunk():
     assert events[1].start == 1.0  # second chunk starts at 1s
 
 
-def test_local_provider_skips_silence_when_vad_enabled():
+def test_local_provider_passes_all_chunks_to_engine():
+    """Sem pre-filtro RMS: chunks silenciosos chegam ao engine (VAD do faster-whisper filtra)."""
     events = []
     params = TranscriptionParams(model="x", device="cpu", compute_type="int8")
     prov = LocalRealtimeProvider(
         session_id="s", on_event=events.append, params=params,
-        chunk_seconds=1.0, overlap_seconds=0.0, vad_enabled=True,
-        silence_rms=0.01,
+        chunk_seconds=1.0, overlap_seconds=0.0,
         engine_factory=lambda p: _FakeEngine(p, texts=("X", "Y")),
     )
     prov.start()
     try:
-        prov.feed_audio(np.zeros(SAMPLE_RATE, dtype=np.float32))  # silencio -> pulado
+        prov.feed_audio(np.zeros(SAMPLE_RATE, dtype=np.float32))   # silencio
         prov.feed_audio(np.ones(SAMPLE_RATE, dtype=np.float32) * 0.5)  # audio real
     finally:
         prov.stop()
-    assert len(events) == 1
-    assert events[0].text == "X"
+    # ambos chegam ao engine; fake engine retorna texto para os dois
+    assert len(events) == 2
+    assert [e.text for e in events] == ["X", "Y"]

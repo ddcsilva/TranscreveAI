@@ -1,9 +1,9 @@
-"""LocalRealtimeProvider: chunking + VAD heuristico + faster-whisper.
+"""LocalRealtimeProvider: chunking + faster-whisper.
 
 Estrategia: acumula audio em buffer, emite chunk quando atinge `chunk_seconds`
-(com overlap pequeno preservado para o proximo chunk), transcreve em thread worker
-e emite eventos parciais. Cada chunk transcrito vira um `index` distinto e e
-emitido como `is_final=True` (modelo local nao revisita um chunk passado).
+(com overlap pequeno preservado para o proximo chunk), transcreve em thread worker.
+Silencio e detectado pelo VAD do faster-whisper (`vad_filter=True` em params).
+Cada chunk transcrito vira um `index` distinto emitido como `is_final=True`.
 """
 from __future__ import annotations
 
@@ -28,12 +28,6 @@ log = get_logger(__name__)
 SAMPLE_RATE = 16000
 
 
-def _rms(x: np.ndarray) -> float:
-    if x.size == 0:
-        return 0.0
-    return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
-
-
 class LocalRealtimeProvider(RealtimeProvider):
     name = "local"
     capabilities = ProviderCapabilities(
@@ -53,16 +47,12 @@ class LocalRealtimeProvider(RealtimeProvider):
         params: TranscriptionParams,
         chunk_seconds: float = 1.5,
         overlap_seconds: float = 0.3,
-        vad_enabled: bool = True,
-        silence_rms: float = 0.005,
         engine_factory: Any | None = None,
     ) -> None:
         super().__init__(session_id, on_event)
         self.params = params
         self.chunk_samples = int(chunk_seconds * SAMPLE_RATE)
         self.overlap_samples = int(overlap_seconds * SAMPLE_RATE)
-        self.vad_enabled = vad_enabled
-        self.silence_rms = silence_rms
         self._engine_factory = engine_factory or (lambda p: TranscriptionEngine(p))
         self._engine: Any | None = None
         self._buffer = np.zeros(0, dtype=np.float32)
@@ -91,11 +81,6 @@ class LocalRealtimeProvider(RealtimeProvider):
                 self._buffer_offset += advance / SAMPLE_RATE
                 idx = self._chunk_index
                 self._chunk_index += 1
-                if self.vad_enabled:
-                    rms_val = _rms(chunk)
-                    if rms_val < self.silence_rms:
-                        log.debug("chunk_silenced", idx=idx, rms=rms_val)
-                        continue
                 self._queue.put((idx, start_t, chunk.copy()))
 
     def stop(self) -> None:

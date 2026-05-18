@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Slot
+from PySide6.QtCore import Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -133,6 +133,9 @@ class _TabelaComArrastar(QTableWidget):
 # ─── Janela Principal ─────────────────────────────────────────────────────────
 
 class MainWindow(QMainWindow):
+    # Signal emitido pela pipeline RT (de outra thread) e entregue na main thread pelo Qt
+    _rt_segment = Signal(SegmentEvent)
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("TranscreveAI — Transcrição Local com Whisper")
@@ -147,9 +150,11 @@ class MainWindow(QMainWindow):
         self.worker.progress.connect(self._ao_progresso)
         self.worker.status_changed.connect(self._ao_status)
         self.worker.segment.connect(self._ao_segmento)
+        self._rt_segment.connect(self._ao_segmento)
 
         self._linha_por_job: dict[str, int] = {}
         self._pipeline_rt = None
+        self._last_rt_session_id: str | None = None
 
         self._construir_ui()
         self._construir_menu()
@@ -359,10 +364,16 @@ class MainWindow(QMainWindow):
         self.rt_btn_parar = QPushButton("⏹  Parar Captura")
         self.rt_btn_parar.setMinimumHeight(36)
         self.rt_btn_parar.setEnabled(False)
+        self.rt_btn_exportar = QPushButton("💾  Exportar Sessão…")
+        self.rt_btn_exportar.setMinimumHeight(36)
+        self.rt_btn_exportar.setEnabled(False)
+        self.rt_btn_exportar.setToolTip("Exporta os segmentos da última sessão (TXT, MD, JSON, SRT, VTT)")
         self.rt_btn_iniciar.clicked.connect(self._ao_rt_iniciar)
         self.rt_btn_parar.clicked.connect(self._ao_rt_parar)
+        self.rt_btn_exportar.clicked.connect(self._ao_rt_exportar)
         btns.addWidget(self.rt_btn_iniciar)
         btns.addWidget(self.rt_btn_parar)
+        btns.addWidget(self.rt_btn_exportar)
         btns.addStretch(1)
         layout.addLayout(btns)
 
@@ -906,8 +917,8 @@ class MainWindow(QMainWindow):
     @Slot(object)
     def _ao_segmento(self, ev: SegmentEvent) -> None:
         # Eventos batch (do worker) seguem para o painel de transcricao.
-        # Eventos realtime usam (job_id, index) para atualizar in-place.
-        if not getattr(self, "_rt_blocos", None) and not ev.is_partial:
+        # Eventos realtime têm job_id com prefixo "rt-".
+        if not ev.job_id.startswith("rt-"):
             self.painel_transcricao.appendPlainText(
                 f"[{ev.start:.1f}s → {ev.end:.1f}s]  {ev.text.strip()}"
             )
@@ -993,7 +1004,7 @@ class MainWindow(QMainWindow):
             params = self._construir_params()
             self._pipeline_rt = RealtimePipeline(
                 params=params,
-                on_segment=self._ao_segmento,
+                on_segment=self._rt_segment.emit,
                 source=fonte,
                 device=disp,
                 profile=Profile(profile_code),
@@ -1010,11 +1021,82 @@ class MainWindow(QMainWindow):
 
     def _ao_rt_parar(self) -> None:
         if self._pipeline_rt is not None:
+            self._last_rt_session_id = self._pipeline_rt.session_id
             self._pipeline_rt.stop()
             self._pipeline_rt = None
         self.rt_btn_iniciar.setEnabled(True)
         self.rt_btn_parar.setEnabled(False)
+        if self._last_rt_session_id:
+            self.rt_btn_exportar.setEnabled(True)
         self._log("⏹  Tempo real parado")
+
+    @Slot()
+    def _ao_rt_exportar(self) -> None:
+        if not self._last_rt_session_id:
+            return
+        from app.database.connection import get_connection
+        from app.database.realtime_repo import RealtimeRepository
+        from app.exports import export
+        from app.transcription.schemas import MediaInfo, Segment, TranscriptionResult
+
+        session_id = self._last_rt_session_id
+        conn = get_connection()
+        finals = RealtimeRepository(conn).session_finals(session_id)
+        if not finals:
+            QMessageBox.warning(self, "Exportar", "Nenhum segmento finalizado nesta sessão.")
+            return
+
+        # Nome base a partir do session_id (ex: rt-7f9ab585)
+        nome_base = session_id.replace("-", "_")
+
+        dlg = _DialogExportarFormatos(session_id, parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        formatos = dlg.formatos_selecionados()
+        if not formatos:
+            QMessageBox.information(self, "Exportar", "Nenhum formato selecionado.")
+            return
+
+        pasta_pai = QFileDialog.getExistingDirectory(
+            self, "Escolha a pasta de exportação",
+            str(self.settings.exports_dir),
+        )
+        if not pasta_pai:
+            return
+
+        subpasta = Path(pasta_pai) / nome_base
+        subpasta.mkdir(parents=True, exist_ok=True)
+
+        # Calcula duração total a partir dos segmentos finais
+        duracao = max((r["end_sec"] for r in finals), default=0.0)
+
+        resultado = TranscriptionResult(
+            media=MediaInfo(path=session_id, duration_sec=duracao),
+            params=TranscriptionParams(model="realtime", device="local", compute_type=""),
+            language=None,
+            duration_sec=duracao,
+            segments=[
+                Segment(
+                    index=r["seg_index"],
+                    start=r["start_sec"],
+                    end=r["end_sec"],
+                    text=r["text"],
+                )
+                for r in finals
+            ],
+        )
+
+        saidas: dict[str, Path] = {}
+        for fmt in formatos:
+            out = export(resultado, fmt, subpasta / nome_base)  # type: ignore[arg-type]
+            saidas[fmt] = out
+
+        lista = "\n".join(f"  • {fmt.upper()}  →  {Path(p).name}" for fmt, p in saidas.items())
+        QMessageBox.information(
+            self, "Exportação Concluída ✅",
+            f"Arquivos salvos em:\n{subpasta}\n\n{lista}",
+        )
+        self._log(f"💾  Sessão RT {session_id} exportada → {subpasta}")
 
     # ════════════════════════════════════════════════════════════════════════
     # Helpers

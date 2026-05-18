@@ -75,7 +75,6 @@ class RealtimePipeline:
                 params=params,
                 chunk_seconds=window_seconds,
                 overlap_seconds=0.3,
-                vad_enabled=params.vad_enabled,
             )
             self._profile_cfg = None
 
