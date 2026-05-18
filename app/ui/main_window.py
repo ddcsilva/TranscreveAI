@@ -822,6 +822,7 @@ class MainWindow(QMainWindow):
         for lin in {i.row() for i in self.tabela.selectedIndexes()}:
             jid = self._jobid_da_linha(lin)
             if jid and self.queue.cancel(jid):
+                self._marcar_cancelando(jid)
                 self._log(f"⏹  Cancelamento solicitado: job {jid[:8]}")
 
     @Slot()
@@ -888,7 +889,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
         if status in (JobStatus.PENDING.value, JobStatus.RUNNING.value):
             a = menu.addAction("⏹  Cancelar job")
-            a.triggered.connect(lambda: self.queue.cancel(jid))
+            a.triggered.connect(lambda: self.queue.cancel(jid) and self._marcar_cancelando(jid))
         a = menu.addAction("🗑  Remover da lista")
         a.triggered.connect(lambda: self._remover_linha(lin))
         menu.exec(self.tabela.viewport().mapToGlobal(pos))
@@ -1248,6 +1249,16 @@ class MainWindow(QMainWindow):
     def _jobid_da_linha(self, lin: int) -> str | None:
         item = self.tabela.item(lin, _COL_JOBID)
         return item.text() if item else None
+
+    def _marcar_cancelando(self, job_id: str) -> None:
+        """Atualiza a célula de status imediatamente ao solicitar cancelamento."""
+        lin = self._linha_por_job.get(job_id)
+        if lin is None:
+            return
+        si = self.tabela.item(lin, _COL_STATUS)
+        if si is not None:
+            si.setText("cancelando…")
+            si.setForeground(QColor("#fab387"))
 
     def _adicionar_linha(self, job_id: str, nome: str) -> None:
         lin = self.tabela.rowCount()

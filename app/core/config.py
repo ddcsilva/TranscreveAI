@@ -31,7 +31,9 @@ class Settings(BaseSettings):
     compute_type: Literal["auto", "float16", "int8_float16", "int8", "float32"] = "auto"
 
     # --- Modelo ---
-    model: str = "large-v3"
+    # "turbo" = large-v3-turbo: 8x mais rápido que large-v3, ~1% de degradação em WER.
+    # large-v3 era o default anterior mas exige 10GB VRAM e é 8x mais lento — inadequado como padrão.
+    model: str = "turbo"
     models_dir: Path | None = None
     language: str | None = None  # None = autodetect
     vad_enabled: bool = True

@@ -64,7 +64,7 @@ class OfflinePipeline:
         extract_to_wav(media_path, tmp_wav)
         _check_cancel()
 
-        # Transcricao
+        # Transcricao — bloco try/finally garante limpeza do WAV mesmo em excecao
         engine = TranscriptionEngine(self.params)
 
         def _seg_cb(seg: Segment) -> None:
@@ -86,21 +86,31 @@ class OfflinePipeline:
             mapped = 0.15 + pct * 0.70
             _emit("transcribing", mapped, msg)
 
-        _emit("transcribing", 0.15, "iniciando faster-whisper")
-        segments, info = engine.transcribe(
-            tmp_wav, on_progress=_trans_progress, on_segment=_seg_cb
-        )
-        _check_cancel()
+        try:
+            _emit("transcribing", 0.15, "iniciando faster-whisper")
+            segments, info = engine.transcribe(
+                tmp_wav,
+                on_progress=_trans_progress,
+                on_segment=_seg_cb,
+                is_cancelled=is_cancelled,
+            )
+            _check_cancel()
 
-        # Diarizacao opcional
-        speakers: list[str] = []
-        if self.params.diarize:
-            _emit("diarizing", 0.88, "diarizacao opcional")
-            diarizer = Diarizer()
+            # Diarizacao opcional — falha nao interrompe o pipeline (degradacao graceful)
+            speakers: list[str] = []
+            if self.params.diarize:
+                _emit("diarizing", 0.88, "diarizacao opcional")
+                diarizer = Diarizer()
+                try:
+                    segments, speakers = diarizer.apply(tmp_wav, segments)
+                except Exception as e:  # noqa: BLE001
+                    log.warning("diarization_failed_continuing_without", error=str(e))
+        finally:
+            # Garante remocao do WAV temporario em qualquer cenario (sucesso, excecao, cancelamento)
             try:
-                segments, speakers = diarizer.apply(tmp_wav, segments)
-            except Exception as e:  # noqa: BLE001
-                log.warning("diarization_failed_continuing_without", error=str(e))
+                tmp_wav.unlink(missing_ok=True)
+            except OSError:
+                log.warning("tmp_wav_cleanup_failed", path=str(tmp_wav))
 
         _emit("persisting", 0.97, "montando resultado")
         result = TranscriptionResult(
@@ -112,12 +122,6 @@ class OfflinePipeline:
             segments=segments,
             speakers=speakers,
         )
-
-        # Limpeza do WAV temporario
-        try:
-            tmp_wav.unlink(missing_ok=True)
-        except OSError:
-            pass
 
         _emit("done", 1.0, "concluido")
         return result

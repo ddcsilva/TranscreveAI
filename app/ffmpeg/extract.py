@@ -13,6 +13,10 @@ log = get_logger(__name__)
 TARGET_SAMPLE_RATE = 16000
 TARGET_CHANNELS = 1
 
+# Normalização LUFS (EBU R128): -16 LUFS integrado, LRA 11, true peak -1.5 dBTP.
+# Melhora reconhecimento em áudios muito silenciosos ou com picos excessivos.
+_LOUDNORM_FILTER = "loudnorm=I=-16:LRA=11:TP=-1.5"
+
 
 def extract_to_wav(
     input_path: Path | str,
@@ -20,8 +24,16 @@ def extract_to_wav(
     sample_rate: int = TARGET_SAMPLE_RATE,
     channels: int = TARGET_CHANNELS,
     overwrite: bool = True,
+    normalize_loudness: bool = False,
+    timeout_sec: int = 600,  # 3600s era excessivo para app desktop; 10min é suficiente
 ) -> Path:
-    """Extrai/normaliza o audio para WAV PCM s16le mono 16 kHz."""
+    """Extrai/normaliza o audio para WAV PCM s16le mono 16 kHz.
+
+    Args:
+        normalize_loudness: Se True, aplica filtro loudnorm (EBU R128) antes de salvar.
+                            Melhora transcrição de áudios muito baixos ou muito altos.
+        timeout_sec: Limite em segundos para o processo FFmpeg. Padrão: 600s (10min).
+    """
     inp = Path(input_path)
     out = Path(output_path)
     if not inp.exists():
@@ -29,6 +41,10 @@ def extract_to_wav(
     out.parent.mkdir(parents=True, exist_ok=True)
 
     ffmpeg = _require("ffmpeg")
+
+    # Filtro de áudio: normalização opcional
+    audio_filter = ["-af", _LOUDNORM_FILTER] if normalize_loudness else []
+
     cmd = [
         ffmpeg,
         "-y" if overwrite else "-n",
@@ -39,15 +55,20 @@ def extract_to_wav(
         str(channels),
         "-ar",
         str(sample_rate),
+        *audio_filter,
         "-acodec",
         "pcm_s16le",
         "-f",
         "wav",
         str(out),
     ]
-    log.info("ffmpeg_extract_start", input=str(inp), output=str(out))
+    log.info("ffmpeg_extract_start", input=str(inp), output=str(out), normalize=normalize_loudness)
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=3600)
+        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=timeout_sec)
+    except subprocess.TimeoutExpired as e:
+        raise FFmpegError(
+            f"ffmpeg excedeu timeout de {timeout_sec}s na extracao de '{inp.name}'"
+        ) from e
     except subprocess.CalledProcessError as e:
         raise FFmpegError(f"ffmpeg falhou na extracao: {e.stderr[:500]}") from e
     log.info("ffmpeg_extract_done", output=str(out))

@@ -44,12 +44,29 @@ class ModelManager:
                 compute_type=compute_type,
             )
             download_root = str(settings.models_dir) if settings.models_dir else None
-            model = WhisperModel(
-                name,
-                device=device,
-                compute_type=compute_type,
-                download_root=download_root,
-            )
+            try:
+                model = WhisperModel(
+                    name,
+                    device=device,
+                    compute_type=compute_type,
+                    download_root=download_root,
+                )
+            except RuntimeError as e:
+                # CUDA Out of Memory: tenta recarregar em CPU como fallback de emergência
+                if device == "cuda" and "out of memory" in str(e).lower():
+                    log.warning(
+                        "cuda_oom_fallback_to_cpu",
+                        name=name,
+                        compute_type=compute_type,
+                        error=str(e),
+                    )
+                    fallback_key = ModelKey(name=name, device="cpu", compute_type="int8")
+                    cpu_model = WhisperModel(
+                        name, device="cpu", compute_type="int8", download_root=download_root
+                    )
+                    self._cache[fallback_key] = cpu_model
+                    return cpu_model
+                raise
             self._cache[key] = model
             return model
 
