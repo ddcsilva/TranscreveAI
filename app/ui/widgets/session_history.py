@@ -223,7 +223,7 @@ class SessionHistoryWidget(QWidget):
     # ── Setup do worker thread ────────────────────────────────────────────
 
     def _setup_worker(self) -> None:
-        self._thread = QThread(self)
+        self._thread = QThread()  # sem parent — ciclo de vida gerenciado explicitamente
         self._worker = _SessionWorker()
         self._worker.moveToThread(self._thread)
 
@@ -241,6 +241,12 @@ class SessionHistoryWidget(QWidget):
         self._worker.error.connect(self._ao_erro)
 
         self._thread.start()
+
+        # Garante cleanup quando a aplicação encerrar (funciona mesmo sem closeEvent)
+        from PySide6.QtWidgets import QApplication
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._cleanup_thread)
 
     # ── Construção da UI ──────────────────────────────────────────────────
 
@@ -493,7 +499,12 @@ class SessionHistoryWidget(QWidget):
 
     # ── Ciclo de vida ─────────────────────────────────────────────────────
 
+    @Slot()
+    def _cleanup_thread(self) -> None:
+        if self._thread.isRunning():
+            self._thread.quit()
+            self._thread.wait(2000)
+
     def closeEvent(self, event) -> None:  # noqa: N802
-        self._thread.quit()
-        self._thread.wait(2000)
+        self._cleanup_thread()
         super().closeEvent(event)

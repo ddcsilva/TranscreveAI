@@ -4,7 +4,7 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,7 +36,7 @@ from PySide6.QtWidgets import (
 
 from app.core.config import get_settings
 from app.core.events import JobStatus, JobStatusEvent, ProgressEvent, SegmentEvent
-from app.core.runtime import probe_runtime, resolve_compute_type, resolve_device
+from app.core.runtime import RuntimeInfo, probe_runtime, resolve_compute_type, resolve_device
 from app.transcription.schemas import TranscriptionParams
 from app.workers.job_queue import JobQueue
 from app.workers.qt_worker import start_worker_thread
@@ -130,6 +130,16 @@ class _TabelaComArrastar(QTableWidget):
         event.acceptProposedAction()
 
 
+# ─── Worker de detecção de runtime (roda em QThread) ─────────────────────────
+
+class _RuntimeProbeWorker(QObject):
+    done = Signal(object)  # RuntimeInfo
+
+    @Slot()
+    def run(self) -> None:
+        self.done.emit(probe_runtime())
+
+
 # ─── Janela Principal ─────────────────────────────────────────────────────────
 
 class MainWindow(QMainWindow):
@@ -143,7 +153,14 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(900, 600)
 
         self.settings = get_settings()
-        self.runtime = probe_runtime()
+        # Placeholder até probe assíncrono completar (não bloqueia abertura da janela)
+        self.runtime = RuntimeInfo(
+            cuda_available=False,
+            cuda_device_count=0,
+            cuda_device_name=None,
+            ffmpeg_path=None,
+            ffprobe_path=None,
+        )
 
         self.queue = JobQueue()
         self.thread, self.worker = start_worker_thread(self.queue)
@@ -158,6 +175,33 @@ class MainWindow(QMainWindow):
 
         self._construir_ui()
         self._construir_menu()
+        self._iniciar_probe_runtime()
+
+    # ════════════════════════════════════════════════════════════════════════
+    # Detecção de Runtime (assíncrona)
+    # ════════════════════════════════════════════════════════════════════════
+
+    def _iniciar_probe_runtime(self) -> None:
+        """Dispara probe_runtime() em thread separada — janela abre imediatamente."""
+        self._probe_thread = QThread(self)
+        self._probe_worker = _RuntimeProbeWorker()
+        self._probe_worker.moveToThread(self._probe_thread)
+        self._probe_worker.done.connect(self._ao_runtime_detectado)
+        self._probe_worker.done.connect(self._probe_thread.quit)
+        self._probe_thread.started.connect(self._probe_worker.run)
+        self._probe_thread.finished.connect(self._probe_worker.deleteLater)
+        self._probe_thread.start()
+
+    @Slot(object)
+    def _ao_runtime_detectado(self, rt: RuntimeInfo) -> None:
+        self.runtime = rt
+        gpu_d = f"✅ {rt.cuda_device_name}" if rt.cuda_available else "❌ não detectada"
+        self.cfg_dispositivo.setToolTip(
+            f"GPU detectada: {gpu_d}\n\n"
+            "Automático → usa GPU NVIDIA se houver, senão CPU\n"
+            "GPU CUDA   → força GPU; erro se não houver NVIDIA\n"
+            "CPU        → sempre funciona, lento para modelos grandes"
+        )
         self._atualizar_status_runtime()
         self._log_boas_vindas()
 
@@ -445,9 +489,8 @@ class MainWindow(QMainWindow):
         self.cfg_dispositivo.addItem("GPU — CUDA (placa NVIDIA)", "cuda")
         self.cfg_dispositivo.addItem("CPU (funciona sempre, mais lento)", "cpu")
         _sel_combo(self.cfg_dispositivo, self.settings.device)
-        gpu_d = f"✅ {self.runtime.cuda_device_name}" if self.runtime.cuda_available else "❌ não detectada"
         self.cfg_dispositivo.setToolTip(
-            f"GPU detectada: {gpu_d}\n\n"
+            "GPU detectada: detectando…\n\n"
             "Automático → usa GPU NVIDIA se houver, senão CPU\n"
             "GPU CUDA   → força GPU; erro se não houver NVIDIA\n"
             "CPU        → sempre funciona, lento para modelos grandes"
@@ -1178,6 +1221,13 @@ class MainWindow(QMainWindow):
             if not self.thread.wait(5000):   # aguarda até 5 s
                 self.thread.terminate()      # força encerramento
                 self.thread.wait(2000)
+        except Exception:  # noqa: BLE001
+            pass
+        # Para o probe de runtime se ainda estiver detectando CUDA
+        try:
+            if self._probe_thread.isRunning():
+                self._probe_thread.terminate()
+                self._probe_thread.wait(500)
         except Exception:  # noqa: BLE001
             pass
         super().closeEvent(event)
