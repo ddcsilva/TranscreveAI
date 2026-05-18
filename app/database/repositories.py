@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from app.core.events import JobStatus
@@ -75,7 +75,7 @@ class JobRepository:
     def set_status(
         self, job_id: str, status: JobStatus, error: str | None = None
     ) -> None:
-        now = datetime.utcnow().isoformat()
+        now = datetime.now(timezone.utc).isoformat()
         if status == JobStatus.RUNNING:
             self.conn.execute(
                 "UPDATE transcription_jobs SET status = ?, started_at = ? WHERE id = ?",

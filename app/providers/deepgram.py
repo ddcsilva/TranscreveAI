@@ -145,8 +145,14 @@ class DeepgramRealtimeProvider(RealtimeProvider):
             except Exception as e:  # noqa: BLE001
                 log.warning("deepgram_send_error", error=str(e))
                 break
+        # SDK v7: send_close_stream() sinaliza fim do stream; fallback para testes.
         try:
-            await connection.finish()
+            await connection.send_close_stream()
+        except AttributeError:
+            try:
+                await connection.finish()
+            except Exception:  # noqa: BLE001
+                pass
         except Exception:  # noqa: BLE001
             pass
 
@@ -154,28 +160,29 @@ class DeepgramRealtimeProvider(RealtimeProvider):
         async for message in connection:
             self._handle_message(message)
 
+    @staticmethod
+    def _attr(obj: Any, key: str, default: Any = None) -> Any:
+        """Lê atributo de objeto Pydantic ou chave de dict."""
+        if isinstance(obj, dict):
+            return obj.get(key, default)
+        return getattr(obj, key, default)
+
     def _handle_message(self, message: Any) -> None:
-        # estrutura simplificada compativel com SDK v7 (events MESSAGE com payload normalizado)
+        # Filtra mensagens que nao sao resultados de transcricao (Metadata, UtteranceEnd, etc.)
+        # Verificamos pela presenca de 'channel' antes de prosseguir.
         try:
-            channel = getattr(message, "channel", None) or message.get("channel")  # type: ignore[union-attr]
-            alts = getattr(channel, "alternatives", None) or channel.get("alternatives")  # type: ignore[union-attr]
+            channel = self._attr(message, "channel")
+            if channel is None:
+                return
+            alts = self._attr(channel, "alternatives")
+            if not alts:
+                return
             alt = alts[0]
-            text = getattr(alt, "transcript", None) or alt.get("transcript")
-            conf = getattr(alt, "confidence", None)
-            if conf is None and isinstance(alt, dict):
-                conf = alt.get("confidence")
-            is_final = bool(
-                getattr(message, "is_final", None)
-                if not isinstance(message, dict) else message.get("is_final")
-            )
-            start = float(
-                getattr(message, "start", 0.0)
-                if not isinstance(message, dict) else message.get("start", 0.0)
-            )
-            duration = float(
-                getattr(message, "duration", 0.0)
-                if not isinstance(message, dict) else message.get("duration", 0.0)
-            )
+            text = self._attr(alt, "transcript")
+            conf = self._attr(alt, "confidence")
+            is_final = bool(self._attr(message, "is_final", False))
+            start = float(self._attr(message, "start", 0.0) or 0.0)
+            duration = float(self._attr(message, "duration", 0.0) or 0.0)
         except Exception:  # noqa: BLE001
             return
         if not text:

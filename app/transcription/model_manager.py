@@ -59,10 +59,13 @@ class ModelManager:
 
 
 _manager: ModelManager | None = None
+_init_lock = threading.Lock()
 
 
 def get_model_manager() -> ModelManager:
     global _manager
     if _manager is None:
-        _manager = ModelManager()
+        with _init_lock:
+            if _manager is None:  # double-checked locking
+                _manager = ModelManager()
     return _manager

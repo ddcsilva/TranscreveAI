@@ -91,9 +91,11 @@ class LocalRealtimeProvider(RealtimeProvider):
                 self._buffer_offset += advance / SAMPLE_RATE
                 idx = self._chunk_index
                 self._chunk_index += 1
-                if self.vad_enabled and _rms(chunk) < self.silence_rms:
-                    log.debug("chunk_silenced", idx=idx, rms=_rms(chunk))
-                    continue
+                if self.vad_enabled:
+                    rms_val = _rms(chunk)
+                    if rms_val < self.silence_rms:
+                        log.debug("chunk_silenced", idx=idx, rms=rms_val)
+                        continue
                 self._queue.put((idx, start_t, chunk.copy()))
 
     def stop(self) -> None:

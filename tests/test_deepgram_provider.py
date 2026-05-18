@@ -20,6 +20,9 @@ class _FakeConnection:
     async def send_media(self, data):
         self.sent.append(data)
 
+    async def send_close_stream(self):
+        self.finished = True
+
     async def finish(self):
         self.finished = True
 

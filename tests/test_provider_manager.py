@@ -25,8 +25,16 @@ def test_manager_offline_safe_returns_local_even_with_key():
     assert cfg.allow_cloud is False
 
 
+def test_manager_ultra_realtime_blocked_when_cloud_disabled():
+    """Manager rejeita perfil cloud quando allow_cloud=False nas settings globais."""
+    mgr = ProviderManager(_settings(deepgram_api_key="fake", allow_cloud=False))
+    with pytest.raises(ProviderError, match="allow_cloud"):
+        mgr.build_realtime(Profile.ULTRA_REALTIME, "sid", lambda e: None)
+
+
 def test_manager_ultra_realtime_without_key_fails_at_start():
-    mgr = ProviderManager(_settings(deepgram_api_key=None))
+    """Quando allow_cloud=True mas sem API key, erro deve ocorrer no start()."""
+    mgr = ProviderManager(_settings(deepgram_api_key=None, allow_cloud=True))
     prov, _cfg = mgr.build_realtime(Profile.ULTRA_REALTIME, "sid", lambda e: None)
     # Construir e permitido; start exige a chave.
     with pytest.raises(ProviderError):

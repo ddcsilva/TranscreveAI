@@ -1,7 +1,7 @@
 """Modelos de dominio (Pydantic) para transcricao."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -59,7 +59,7 @@ class TranscriptionResult(BaseModel):
     duration_sec: float | None = None
     segments: list[Segment] = Field(default_factory=list)
     speakers: list[str] = Field(default_factory=list)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     @property
     def full_text(self) -> str:

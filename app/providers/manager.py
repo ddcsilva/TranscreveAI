@@ -34,7 +34,12 @@ class ProviderManager:
         cfg = get_profile(profile)
         if not cfg.allow_cloud and cfg.provider != "local":
             raise ProviderError(
-                f"Perfil {cfg.profile.value} solicita cloud mas allow_cloud=False."
+                f"Perfil '{cfg.profile.value}' e Offline Safe — provider cloud bloqueado pelo perfil."
+            )
+        if cfg.allow_cloud and not self._settings.allow_cloud:
+            raise ProviderError(
+                f"Perfil '{cfg.profile.value}' requer acesso cloud mas allow_cloud=False nas configuracoes globais. "
+                "Defina TRANSCREVEAI_ALLOW_CLOUD=true no .env para habilitar."
             )
         if cfg.provider == "local":
             params = params_override or TranscriptionParams(
