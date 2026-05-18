@@ -176,6 +176,9 @@ class MainWindow(QMainWindow):
         self.abas.addTab(self._aba_transcricao(), "🎙  Transcrição")
         self.abas.addTab(self._aba_tempo_real(), "🔴  Tempo Real")
         self.abas.addTab(self._aba_configuracoes(), "⚙  Configurações")
+        # Aba de histórico — inserida no final para não alterar índices existentes
+        from app.ui.widgets.session_history import SessionHistoryWidget
+        self.abas.addTab(SessionHistoryWidget(), "📋  Sessões")
         layout.addWidget(self.abas, stretch=3)
 
         caixa_log = QGroupBox("Atividade")

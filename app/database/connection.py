@@ -21,6 +21,7 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")  # garante CASCADE em todas as ops
     with _lock:
         _ensure_schema(conn)
     return conn
@@ -41,7 +42,15 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         if existing == SCHEMA_VERSION:
             return
         if existing < SCHEMA_VERSION:
-            # Migracao idempotente: as CREATE IF NOT EXISTS ja foram aplicadas acima.
+            if existing < 3:
+                # v2 → v3: popular índice FTS5 com dados históricos
+                conn.execute(
+                    "INSERT INTO segments_fts(rowid, text) SELECT id, text FROM segments"
+                )
+                conn.execute(
+                    "INSERT INTO realtime_events_fts(rowid, text)"
+                    " SELECT id, text FROM realtime_events"
+                )
             conn.execute(
                 "UPDATE schema_meta SET value = ? WHERE key = 'version'",
                 (str(SCHEMA_VERSION),),

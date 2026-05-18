@@ -14,6 +14,7 @@
    - [Aba Transcrição](#aba-transcrição)
    - [Aba Tempo Real](#aba-tempo-real)
    - [Aba Configurações](#aba-configurações)
+   - [Aba Sessões](#aba-sessões)
 5. [Referência de Configurações](#5-referência-de-configurações)
 6. [Passo a Passo: Transcrever um Arquivo](#6-passo-a-passo-transcrever-um-arquivo)
 7. [Exportar Resultados](#7-exportar-resultados)
@@ -23,10 +24,11 @@
    - [Usando o Deepgram (Ultra Realtime)](#usando-o-deepgram-ultra-realtime)
    - [Exportar Sessão Realtime](#exportar-sessão-realtime)
    - [Entendendo a Saída](#entendendo-a-saída)
-9. [Configuração de Providers Cloud](#9-configuração-de-providers-cloud)
-10. [Atalhos de Teclado](#10-atalhos-de-teclado)
-11. [Perguntas Frequentes (FAQ)](#11-perguntas-frequentes-faq)
-12. [Solução de Problemas](#12-solução-de-problemas)
+9. [Aba Sessões — Histórico e Busca](#9-aba-sessões--histórico-e-busca)
+10. [Configuração de Providers Cloud](#10-configuração-de-providers-cloud)
+11. [Atalhos de Teclado](#11-atalhos-de-teclado)
+12. [Perguntas Frequentes (FAQ)](#12-perguntas-frequentes-faq)
+13. [Solução de Problemas](#13-solução-de-problemas)
 
 ---
 
@@ -473,7 +475,70 @@ Cada linha no painel de Tempo Real tem o formato:
 
 ---
 
-## 9. Configuração de Providers Cloud
+---
+
+## 9. Aba Sessões — Histórico e Busca
+
+A aba **📋 Sessões** reúne num só lugar todas as transcrições já realizadas — tanto jobs em lote quanto
+sessões de tempo real — com busca textual em tempo real via **SQLite FTS5**.
+
+### Como usar
+
+**Listar todas as sessões:**
+1. Clique na aba **📋 Sessões**
+2. A lista é carregada automaticamente, ordenada da mais recente para a mais antiga
+3. Clique em **🔄 Atualizar** para recarregar após novas transcrições
+
+**Buscar por conteúdo:**
+1. Digite uma palavra ou frase no campo de busca  
+   (ex.: `contrato`, `reunião`, `nome de uma pessoa`)
+2. Pressione **Enter** ou clique **Buscar**
+3. A lista filtra apenas as sessões que contêm aquele texto em algum segmento
+
+**Ver segmentos de uma sessão:**
+1. Dê duplo clique em qualquer linha da tabela
+2. O painel inferior exibe todos os segmentos com timestamps e speaker (quando disponível)
+
+**Re-exportar uma sessão:**
+1. Abra o detalhe da sessão (duplo clique)
+2. Clique em **💾 Re-exportar…**
+3. Selecione o formato (TXT, MD, JSON, SRT ou VTT)
+4. Escolha a pasta de destino
+
+**Excluir uma sessão:**
+1. Abra o detalhe da sessão (duplo clique) *ou* clique com botão direito na linha
+2. Clique em **🗑 Excluir Sessão…** (ou escolha no menu de contexto)
+3. Confirme o diálogo — a exclusão apaga:
+   - A sessão (job batch ou sessão realtime)
+   - Todos os segmentos e palavras associados
+   - O registro de mídia (somente se nenhum outro job referenciar o mesmo arquivo)
+   - O índice de busca FTS5 correspondente
+4. A lista é atualizada automaticamente
+
+> ⚠️ **Atenção:** A exclusão é permanente e não pode ser desfeita.  
+> O arquivo de mídia original **não é apagado** — apenas o registro no banco de dados.
+
+### Menú de Contexto (botão direito)
+
+Clique com o botão direito em qualquer linha para acessar:
+
+| Opção | Descrição |
+|--------|-----------|
+| 🔍 Ver segmentos | Abre o detalhe da sessão no painel inferior |
+| 💾 Re-exportar… | Gera novo arquivo de exportação |
+| 🗑 Excluir sessão… | Remove permanentemente do banco |
+
+### Detalhes técnicos
+
+- **Banco de dados:** SQLite com schema v3 (`transcreveai.sqlite3`)
+- **Busca:** SQLite FTS5 — índice invertido sobre o texto dos segmentos
+- **Thread-safety:** Os dados são carregados em `QThread` dedicada — a UI nunca trava
+- **Cascata de exclusão:** `FOREIGN KEY ... ON DELETE CASCADE` garante que apagar um job
+  remove automaticamente segmentos, palavras, speakers e exports associados
+
+---
+
+## 10. Configuração de Providers Cloud
 
 Todas as chaves e flags cloud ficam no arquivo `.env` na raiz do projeto:
 
@@ -522,7 +587,7 @@ TRANSCREVEAI_LOG_LEVEL=INFO
 
 ---
 
-## 10. Atalhos de Teclado
+## 11. Atalhos de Teclado
 
 | Atalho     | Ação                              |
 |------------|-----------------------------------|
@@ -533,7 +598,7 @@ TRANSCREVEAI_LOG_LEVEL=INFO
 
 ---
 
-## 11. Perguntas Frequentes (FAQ)
+## 12. Perguntas Frequentes (FAQ)
 
 **P: O TranscreveAI envia meus arquivos para a internet?**  
 R: Por padrão, **não**. O processamento é 100% local. Os únicos dados que saem são:
@@ -607,7 +672,19 @@ R: É um perfil que bloqueia explicitamente qualquer provider cloud, mesmo que `
 
 ---
 
-## 12. Solução de Problemas
+**P: Como apago uma transcrição antiga que não preciso mais?**  
+R: Vou até a aba **📋 Sessões**, dê duplo clique na sessão (ou botão direito) e clique em
+**🗑 Excluir Sessão…**. Confirme o diálogo. O arquivo de mídia original **não é afetado**.
+
+---
+
+**P: Posso buscar por conteúdo de uma transcrição antiga?**  
+R: Sim. Na aba **📋 Sessões**, use o campo de busca. A pesquisa usa FTS5 (full-text search)
+ e encontra sessões que contêm a palavra buscada em qualquer segmento transcrito.
+
+---
+
+## 13. Solução de Problemas
 
 ### "FFmpeg não encontrado"
 

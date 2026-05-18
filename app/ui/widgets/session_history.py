@@ -1,0 +1,499 @@
+"""Widget de histórico de sessões (batch + realtime) com busca FTS5."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import (
+    QAbstractTableModel,
+    QModelIndex,
+    QObject,
+    QThread,
+    Qt,
+    Signal,
+    Slot,
+)
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QRadioButton,
+    QSplitter,
+    QTableView,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from app.core.config import get_settings
+from app.core.logging import get_logger
+from app.database.session_service import SessionDetail, SessionRow, SessionService
+
+log = get_logger(__name__)
+
+_COLUNAS = ["Título", "Tipo", "Provider", "Idioma", "Duração", "Data"]
+_FORMATOS = ("txt", "md", "json", "srt", "vtt")
+
+
+# ── Model ─────────────────────────────────────────────────────────────────────
+
+class _SessionTableModel(QAbstractTableModel):
+    def __init__(self, rows: list[SessionRow] | None = None) -> None:
+        super().__init__()
+        self._rows: list[SessionRow] = rows or []
+
+    def set_rows(self, rows: list[SessionRow]) -> None:
+        self.beginResetModel()
+        self._rows = rows
+        self.endResetModel()
+
+    def row_at(self, index: int) -> SessionRow | None:
+        if 0 <= index < len(self._rows):
+            return self._rows[index]
+        return None
+
+    # ── QAbstractTableModel ───────────────────────────────────────────────
+
+    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return len(self._rows) if not parent.isValid() else 0
+
+    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
+        return len(_COLUNAS) if not parent.isValid() else 0
+
+    def headerData(
+        self,
+        section: int,
+        orientation: Qt.Orientation,
+        role: int = Qt.ItemDataRole.DisplayRole,
+    ) -> Any:
+        if (
+            role == Qt.ItemDataRole.DisplayRole
+            and orientation == Qt.Orientation.Horizontal
+        ):
+            return _COLUNAS[section]
+        return None
+
+    def data(
+        self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole
+    ) -> Any:
+        if not index.isValid() or role != Qt.ItemDataRole.DisplayRole:
+            return None
+        row = self._rows[index.row()]
+        col = index.column()
+        if col == 0:  # Título
+            return (
+                Path(row.title).name
+                if row.source_type == "batch"
+                else row.title
+            )
+        if col == 1:  # Tipo
+            return "Batch" if row.source_type == "batch" else "Tempo Real"
+        if col == 2:  # Provider
+            return row.provider or "—"
+        if col == 3:  # Idioma
+            return row.language or "—"
+        if col == 4:  # Duração
+            if row.duration_sec:
+                mins, secs = divmod(int(row.duration_sec), 60)
+                return f"{mins}:{secs:02d}"
+            return "—"
+        if col == 5:  # Data
+            dt = row.started_at or ""
+            return dt[:19].replace("T", " ") if dt else "—"
+        return None
+
+
+# ── Worker ────────────────────────────────────────────────────────────────────
+
+class _SessionWorker(QObject):
+    sessions_loaded = Signal(list)   # list[SessionRow]
+    detail_loaded = Signal(object)   # SessionDetail
+    reexport_done = Signal(str)      # caminho final exportado
+    delete_done = Signal(str, str)   # (source_type, source_id)
+    error = Signal(str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._service: SessionService | None = None
+
+    def _svc(self) -> SessionService:
+        if self._service is None:
+            self._service = SessionService()
+        return self._service
+
+    @Slot(str)
+    def load_sessions(self, search: str) -> None:
+        try:
+            term = search.strip() or None
+            rows = self._svc().list_sessions(search=term)
+            log.debug("session_worker.sessions_loaded", count=len(rows))
+            self.sessions_loaded.emit(rows)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("session_worker.load_sessions.error")
+            self.error.emit(str(exc))
+
+    @Slot(str, str)
+    def load_detail(self, source_type: str, source_id: str) -> None:
+        try:
+            detail = self._svc().get_session_detail(source_type, source_id)
+            log.debug("session_worker.detail_loaded", source_id=source_id)
+            self.detail_loaded.emit(detail)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("session_worker.load_detail.error")
+            self.error.emit(str(exc))
+
+    @Slot(str, str, str, str)
+    def do_reexport(
+        self, source_type: str, source_id: str, fmt: str, dest: str
+    ) -> None:
+        try:
+            self._svc().reexport(source_type, source_id, fmt, Path(dest))
+            log.info("session_worker.reexport.done", dest=dest)
+            self.reexport_done.emit(dest)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("session_worker.reexport.error")
+            self.error.emit(str(exc))
+
+    @Slot(str, str)
+    def do_delete(self, source_type: str, source_id: str) -> None:
+        try:
+            self._svc().delete_session(source_type, source_id)
+            log.info("session_worker.delete.done", source_id=source_id)
+            self.delete_done.emit(source_type, source_id)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("session_worker.delete.error")
+            self.error.emit(str(exc))
+
+
+# ── Diálogo de formato ────────────────────────────────────────────────────────
+
+def _escolher_formato(parent: QWidget) -> tuple[str, bool]:
+    """Diálogo simples para escolher formato de exportação."""
+    dlg = QDialog(parent)
+    dlg.setWindowTitle("Formato de Exportação")
+    layout = QVBoxLayout(dlg)
+    layout.addWidget(QLabel("Escolha o formato:"))
+    radios: list[tuple[str, QRadioButton]] = []
+    for fmt in _FORMATOS:
+        rb = QRadioButton(fmt.upper())
+        layout.addWidget(rb)
+        radios.append((fmt, rb))
+    radios[0][1].setChecked(True)
+    btns = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
+    btns.accepted.connect(dlg.accept)
+    btns.rejected.connect(dlg.reject)
+    layout.addWidget(btns)
+    if dlg.exec() != QDialog.DialogCode.Accepted:
+        return "", False
+    for fmt, rb in radios:
+        if rb.isChecked():
+            return fmt, True
+    return "", False
+
+
+# ── Widget principal ──────────────────────────────────────────────────────────
+
+class SessionHistoryWidget(QWidget):
+    """Aba de histórico: busca FTS5, lista unificada batch+realtime, re-export."""
+
+    # Sinais internos para despacho thread-safe ao worker
+    _load_sessions_req = Signal(str)
+    _load_detail_req = Signal(str, str)
+    _reexport_req = Signal(str, str, str, str)
+    _delete_req = Signal(str, str)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._current_row: SessionRow | None = None
+        self._setup_worker()
+        self._build_ui()
+        # Carga inicial (depois que a thread começa)
+        self._trigger_load("")
+
+    # ── Setup do worker thread ────────────────────────────────────────────
+
+    def _setup_worker(self) -> None:
+        self._thread = QThread(self)
+        self._worker = _SessionWorker()
+        self._worker.moveToThread(self._thread)
+
+        # UI → worker (queued, cross-thread)
+        self._load_sessions_req.connect(self._worker.load_sessions)
+        self._load_detail_req.connect(self._worker.load_detail)
+        self._reexport_req.connect(self._worker.do_reexport)
+        self._delete_req.connect(self._worker.do_delete)
+
+        # worker → UI (queued, cross-thread)
+        self._worker.sessions_loaded.connect(self._ao_sessions_carregadas)
+        self._worker.detail_loaded.connect(self._ao_detalhe_carregado)
+        self._worker.reexport_done.connect(self._ao_reexport_feito)
+        self._worker.delete_done.connect(self._ao_exclusao_feita)
+        self._worker.error.connect(self._ao_erro)
+
+        self._thread.start()
+
+    # ── Construção da UI ──────────────────────────────────────────────────
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setSpacing(6)
+        layout.setContentsMargins(8, 8, 8, 8)
+
+        # Barra de busca
+        barra = QHBoxLayout()
+        self._busca = QLineEdit()
+        self._busca.setPlaceholderText("🔍  Buscar em transcrições (FTS5)…")
+        self._busca.returnPressed.connect(self._ao_buscar)
+        btn_buscar = QPushButton("Buscar")
+        btn_buscar.clicked.connect(self._ao_buscar)
+        btn_atualizar = QPushButton("🔄  Atualizar")
+        btn_atualizar.clicked.connect(self._ao_atualizar)
+        barra.addWidget(self._busca, stretch=3)
+        barra.addWidget(btn_buscar)
+        barra.addWidget(btn_atualizar)
+        layout.addLayout(barra)
+
+        # Splitter: tabela (topo) + painel de detalhe (base)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+
+        # Tabela
+        self._model = _SessionTableModel()
+        self._tabela = QTableView()
+        self._tabela.setModel(self._model)
+        self._tabela.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+        self._tabela.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        self._tabela.setAlternatingRowColors(True)
+        self._tabela.horizontalHeader().setSectionResizeMode(
+            0, QHeaderView.ResizeMode.Stretch
+        )
+        self._tabela.horizontalHeader().setStretchLastSection(False)
+        self._tabela.doubleClicked.connect(self._ao_duplo_clique)
+        self._tabela.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._tabela.customContextMenuRequested.connect(self._ao_menu_contexto)
+        splitter.addWidget(self._tabela)
+
+        # Painel de detalhe
+        caixa_det = QGroupBox("Detalhe da Sessão")
+        lay_det = QVBoxLayout(caixa_det)
+        self._lbl_titulo = QLabel(
+            "Dê um duplo clique em uma sessão para ver os segmentos."
+        )
+        self._lbl_titulo.setWordWrap(True)
+        self._txt_segmentos = QTextEdit()
+        self._txt_segmentos.setReadOnly(True)
+        self._txt_segmentos.setMaximumHeight(180)
+        self._txt_segmentos.setPlaceholderText("Segmentos aparecerão aqui…")
+
+        btns_det = QHBoxLayout()
+        self._btn_reexportar = QPushButton("💾  Re-exportar…")
+        self._btn_reexportar.setEnabled(False)
+        self._btn_reexportar.clicked.connect(self._ao_reexportar)
+        self._btn_excluir = QPushButton("🗑  Excluir Sessão…")
+        self._btn_excluir.setEnabled(False)
+        self._btn_excluir.setToolTip(
+            "Apaga permanentemente esta sessão e todos os seus segmentos do banco."
+        )
+        self._btn_excluir.clicked.connect(self._ao_excluir)
+        btns_det.addWidget(self._btn_reexportar)
+        btns_det.addWidget(self._btn_excluir)
+        btns_det.addStretch(1)
+
+        lay_det.addWidget(self._lbl_titulo)
+        lay_det.addWidget(self._txt_segmentos)
+        lay_det.addLayout(btns_det)
+        splitter.addWidget(caixa_det)
+
+        splitter.setSizes([400, 220])
+        layout.addWidget(splitter, stretch=1)
+
+        # Barra de status
+        self._lbl_status = QLabel("Carregando sessões…")
+        layout.addWidget(self._lbl_status)
+
+    # ── Slots ─────────────────────────────────────────────────────────────
+
+    @Slot()
+    def _ao_buscar(self) -> None:
+        self._trigger_load(self._busca.text())
+
+    @Slot()
+    def _ao_atualizar(self) -> None:
+        self._trigger_load(self._busca.text())
+
+    def _trigger_load(self, search: str) -> None:
+        self._lbl_status.setText("Buscando…")
+        self._load_sessions_req.emit(search)
+
+    @Slot(list)
+    def _ao_sessions_carregadas(self, rows: list[SessionRow]) -> None:
+        self._model.set_rows(rows)
+        n = len(rows)
+        self._lbl_status.setText(
+            f"{n} sessão encontrada." if n == 1 else f"{n} sessões encontradas."
+        )
+        log.debug("session_history.sessions_loaded", count=n)
+
+    @Slot(QModelIndex)
+    def _ao_duplo_clique(self, index: QModelIndex) -> None:
+        row = self._model.row_at(index.row())
+        if row is None:
+            return
+        self._current_row = row
+        self._lbl_titulo.setText("Carregando segmentos…")
+        self._txt_segmentos.clear()
+        self._btn_reexportar.setEnabled(False)
+        self._btn_excluir.setEnabled(False)
+        self._load_detail_req.emit(row.source_type, row.source_id)
+
+    @Slot(object)
+    def _ao_detalhe_carregado(self, detail: SessionDetail) -> None:
+        r = detail.row
+        titulo = (
+            Path(r.title).name if r.source_type == "batch" else r.title
+        )
+        duracao = ""
+        if r.duration_sec:
+            mins, secs = divmod(int(r.duration_sec), 60)
+            duracao = f" | {mins}:{secs:02d}"
+        self._lbl_titulo.setText(
+            f"<b>{titulo}</b>  •  {r.source_type}  •  "
+            f"{r.provider or '—'}  •  {r.language or '—'}{duracao}  •  {r.status}"
+        )
+        linhas: list[str] = []
+        for seg in detail.segments:
+            ms, ss = divmod(int(seg.start_sec), 60)
+            me, se = divmod(int(seg.end_sec), 60)
+            spk = f" [{seg.speaker}]" if seg.speaker else ""
+            linhas.append(f"[{ms}:{ss:02d} → {me}:{se:02d}]{spk}  {seg.text}")
+        self._txt_segmentos.setPlainText(
+            "\n".join(linhas) if linhas else "(sem segmentos finalizados)"
+        )
+        self._btn_reexportar.setEnabled(bool(detail.segments))
+        self._btn_excluir.setEnabled(True)
+        log.debug("session_history.detail_loaded", n_segs=len(detail.segments))
+
+    @Slot(str)
+    def _ao_erro(self, msg: str) -> None:
+        self._lbl_status.setText(f"⚠  Erro: {msg}")
+        log.error("session_history.error", msg=msg)
+
+    @Slot()
+    def _ao_reexportar(self) -> None:
+        if self._current_row is None:
+            return
+        row = self._current_row
+        fmt, ok = _escolher_formato(self)
+        if not ok or not fmt:
+            return
+        settings = get_settings()
+        dest_dir = QFileDialog.getExistingDirectory(
+            self,
+            "Escolha a pasta de exportação",
+            str(settings.exports_dir),
+        )
+        if not dest_dir:
+            return
+        stem = (
+            Path(row.title).stem
+            if row.source_type == "batch"
+            else row.source_id.replace("-", "_")
+        )
+        dest = str(Path(dest_dir) / stem)
+        self._lbl_status.setText("Exportando…")
+        self._reexport_req.emit(row.source_type, row.source_id, fmt, dest)
+
+    @Slot(str)
+    def _ao_reexport_feito(self, dest: str) -> None:
+        path = Path(dest)
+        self._lbl_status.setText(f"✅  Exportado: {path.name}.*")
+        QMessageBox.information(
+            self,
+            "Re-exportação Concluída ✅",
+            f"Arquivo salvo em:\n{path.parent}",
+        )
+
+    @Slot()
+    def _ao_excluir(self) -> None:
+        if self._current_row is None:
+            return
+        row = self._current_row
+        titulo = (
+            Path(row.title).name if row.source_type == "batch" else row.title
+        )
+        resp = QMessageBox.question(
+            self,
+            "Confirmar Exclusão",
+            f"Apagar permanentemente a sessão\n\n<b>{titulo}</b>\n\n"
+            "Todos os segmentos, palavras e registros associados serão removidos "
+            "do banco de dados. <b>Esta ação não pode ser desfeita.</b>",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if resp != QMessageBox.StandardButton.Yes:
+            return
+        self._btn_excluir.setEnabled(False)
+        self._btn_reexportar.setEnabled(False)
+        self._lbl_status.setText("Excluindo sessão…")
+        self._delete_req.emit(row.source_type, row.source_id)
+
+    @Slot(str, str)
+    def _ao_exclusao_feita(self, source_type: str, source_id: str) -> None:
+        self._current_row = None
+        self._lbl_titulo.setText(
+            "Dê um duplo clique em uma sessão para ver os segmentos."
+        )
+        self._txt_segmentos.clear()
+        self._btn_reexportar.setEnabled(False)
+        self._btn_excluir.setEnabled(False)
+        log.info(
+            "session_history.delete_done",
+            source_type=source_type,
+            source_id=source_id,
+        )
+        # Recarrega a lista para refletir a remoção
+        self._trigger_load(self._busca.text())
+
+    @Slot(object)
+    def _ao_menu_contexto(self, pos) -> None:
+        index = self._tabela.indexAt(pos)
+        if not index.isValid():
+            return
+        row = self._model.row_at(index.row())
+        if row is None:
+            return
+        menu = QMenu(self)
+        act_detalhe = menu.addAction("🔍  Ver segmentos")
+        act_export = menu.addAction("💾  Re-exportar…")
+        menu.addSeparator()
+        act_excluir = menu.addAction("🗑  Excluir sessão…")
+        chosen = menu.exec(self._tabela.viewport().mapToGlobal(pos))
+        if chosen == act_detalhe:
+            self._current_row = row
+            self._lbl_titulo.setText("Carregando segmentos…")
+            self._txt_segmentos.clear()
+            self._btn_reexportar.setEnabled(False)
+            self._btn_excluir.setEnabled(False)
+            self._load_detail_req.emit(row.source_type, row.source_id)
+        elif chosen == act_export:
+            self._current_row = row
+            self._ao_reexportar()
+        elif chosen == act_excluir:
+            self._current_row = row
+            self._ao_excluir()
+
+    # ── Ciclo de vida ─────────────────────────────────────────────────────
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._thread.quit()
+        self._thread.wait(2000)
+        super().closeEvent(event)

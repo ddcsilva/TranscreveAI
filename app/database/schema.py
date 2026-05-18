@@ -1,7 +1,7 @@
 """Schema SQLite versionado e idempotente."""
 from __future__ import annotations
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -135,4 +135,59 @@ CREATE TABLE IF NOT EXISTS provider_runs (
     status TEXT,
     error TEXT
 );
+
+-- ─── Semantic Search / Summaries (schema v3) ────────────────────────────────
+CREATE VIRTUAL TABLE IF NOT EXISTS segments_fts
+    USING fts5(text, content='segments', content_rowid='id');
+
+CREATE VIRTUAL TABLE IF NOT EXISTS realtime_events_fts
+    USING fts5(text, content='realtime_events', content_rowid='id');
+
+-- Triggers FTS5 para segments
+CREATE TRIGGER IF NOT EXISTS segments_fts_ai
+    AFTER INSERT ON segments BEGIN
+        INSERT INTO segments_fts(rowid, text) VALUES (new.id, new.text);
+    END;
+
+CREATE TRIGGER IF NOT EXISTS segments_fts_au
+    AFTER UPDATE OF text ON segments BEGIN
+        INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
+        INSERT INTO segments_fts(rowid, text) VALUES (new.id, new.text);
+    END;
+
+CREATE TRIGGER IF NOT EXISTS segments_fts_ad
+    AFTER DELETE ON segments BEGIN
+        INSERT INTO segments_fts(segments_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END;
+
+-- Triggers FTS5 para realtime_events
+CREATE TRIGGER IF NOT EXISTS realtime_events_fts_ai
+    AFTER INSERT ON realtime_events BEGIN
+        INSERT INTO realtime_events_fts(rowid, text) VALUES (new.id, new.text);
+    END;
+
+CREATE TRIGGER IF NOT EXISTS realtime_events_fts_au
+    AFTER UPDATE OF text ON realtime_events BEGIN
+        INSERT INTO realtime_events_fts(realtime_events_fts, rowid, text) VALUES ('delete', old.id, old.text);
+        INSERT INTO realtime_events_fts(rowid, text) VALUES (new.id, new.text);
+    END;
+
+CREATE TRIGGER IF NOT EXISTS realtime_events_fts_ad
+    AFTER DELETE ON realtime_events BEGIN
+        INSERT INTO realtime_events_fts(realtime_events_fts, rowid, text) VALUES ('delete', old.id, old.text);
+    END;
+
+-- Scaffold para summaries/embeddings (faiss-cpu futuro — sem lógica por ora)
+CREATE TABLE IF NOT EXISTS session_summaries (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_type TEXT    NOT NULL CHECK(source_type IN ('batch', 'realtime')),
+    source_id   TEXT    NOT NULL,
+    summary_text TEXT,
+    embedding   BLOB,                    -- reservado para faiss-cpu
+    model_used  TEXT,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(source_type, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_summaries_source
+    ON session_summaries(source_type, source_id);
 """
