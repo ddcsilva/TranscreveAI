@@ -1,7 +1,7 @@
 """Schema SQLite versionado e idempotente."""
 from __future__ import annotations
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -190,4 +190,47 @@ CREATE TABLE IF NOT EXISTS session_summaries (
 );
 CREATE INDEX IF NOT EXISTS idx_summaries_source
     ON session_summaries(source_type, source_id);
+
+-- ─── AI Semantic Layer (schema v4) ─────────────────────────────────────────────
+-- Sem FK polímorfica: session_id referencia batch (transcription_jobs.id)
+-- ou realtime (realtime_sessions.id). Integridade garantida pelo repositório.
+
+CREATE TABLE IF NOT EXISTS ai_summaries (
+    id           TEXT PRIMARY KEY,
+    session_id   TEXT NOT NULL,
+    source_type  TEXT NOT NULL CHECK(source_type IN ('batch', 'realtime')),
+    chunk_id     TEXT,                    -- NULL = summary intermediário ou final
+    summary_type TEXT NOT NULL
+                 CHECK(summary_type IN ('chunk', 'intermediate', 'final')),
+    content      TEXT NOT NULL,
+    model_used   TEXT NOT NULL,
+    embedding    BLOB,                    -- reservado para embeddings vetoriais futuros
+    created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_summaries_session
+    ON ai_summaries(session_id, summary_type);
+
+CREATE TABLE IF NOT EXISTS ai_topics (
+    id          TEXT PRIMARY KEY,
+    session_id  TEXT NOT NULL,
+    source_type TEXT NOT NULL CHECK(source_type IN ('batch', 'realtime')),
+    topic       TEXT NOT NULL,
+    relevance   REAL NOT NULL CHECK(relevance BETWEEN 0.0 AND 1.0),
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_topics_session
+    ON ai_topics(session_id);
+
+CREATE TABLE IF NOT EXISTS ai_highlights (
+    id            TEXT PRIMARY KEY,
+    session_id    TEXT NOT NULL,
+    source_type   TEXT NOT NULL CHECK(source_type IN ('batch', 'realtime')),
+    start_seconds REAL NOT NULL CHECK(start_seconds >= 0),
+    end_seconds   REAL NOT NULL CHECK(end_seconds > start_seconds),
+    content       TEXT NOT NULL,
+    importance    REAL NOT NULL CHECK(importance BETWEEN 0.0 AND 1.0),
+    created_at    TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_highlights_session
+    ON ai_highlights(session_id);
 """

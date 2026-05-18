@@ -57,6 +57,14 @@ class Settings(BaseSettings):
     ] = "balanced"
     allow_cloud: bool = False  # opt-in global; perfil cloud sempre exige True
 
+    # --- AI / Ollama ---
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen3:14b"
+    ollama_fallback_model: str = "qwen3:8b"
+    ollama_timeout_sec: float = Field(default=120.0, ge=10.0)
+    ollama_max_concurrent: int = Field(default=2, ge=1, le=8)
+    auto_insights: bool = False  # gerar insights automaticamente ao finalizar sessão
+
     @field_validator("language", mode="before")
     @classmethod
     def _empty_language_to_none(cls, v: object) -> object:

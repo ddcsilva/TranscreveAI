@@ -51,6 +51,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
                     "INSERT INTO realtime_events_fts(rowid, text)"
                     " SELECT id, text FROM realtime_events"
                 )
+            # v3 → v4: tabelas ai_summaries, ai_topics, ai_highlights
+            # (criadas pelo executescript acima via CREATE TABLE IF NOT EXISTS)
             conn.execute(
                 "UPDATE schema_meta SET value = ? WHERE key = 'version'",
                 (str(SCHEMA_VERSION),),
