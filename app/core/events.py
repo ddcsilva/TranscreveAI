@@ -76,3 +76,37 @@ class JobStatusEvent:
     status: JobStatus
     error: str | None = None
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# ── Semantic / Insights events ───────────────────────────────────────────────
+
+InsightStage = Literal[
+    "chunking",
+    "summarizing_chunks",
+    "merging",
+    "finalizing",
+    "extracting_topics",       # Fase 3
+    "extracting_highlights",   # Fase 3
+    "done",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class InsightProgressEvent:
+    """Emitido pelo pipeline semântico a cada avanço de estágio."""
+
+    session_id: str
+    source_type: Literal["batch", "realtime"]
+    stage: InsightStage
+    progress: float  # 0.0 a 1.0
+    message: str = ""
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+@dataclass(frozen=True, slots=True)
+class InsightsReadyEvent:
+    """Emitido quando todos os insights de uma sessão estão prontos e persistidos."""
+
+    session_id: str
+    source_type: Literal["batch", "realtime"]
+    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
