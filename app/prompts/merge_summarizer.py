@@ -15,18 +15,17 @@ def build_merge_prompt(summaries: list[str]) -> str:
         raise ValueError("summaries não pode ser vazia")
 
     numbered = "\n\n".join(
-        f"**Resumo {i + 1}:**\n{s.strip()}" for i, s in enumerate(summaries)
+        f"[Parte {i + 1}]\n{s.strip()}" for i, s in enumerate(summaries)
     )
 
     return (
-        "Você é um assistente especializado em síntese de conteúdo.\n\n"
-        f"Abaixo estão {len(summaries)} resumos parciais de trechos consecutivos "
-        "de uma mesma transcrição de áudio:\n\n"
+        "Você é analista de conteúdo especializado em consolidação de resumos em português brasileiro.\n\n"
+        f"{len(summaries)} partes consecutivas da mesma transcrição:\n\n"
         f"{numbered}\n\n"
-        "Integre esses resumos em um único texto coeso em português. Você deve:\n"
-        "- Eliminar redundâncias e repetições\n"
-        "- Preservar todos os pontos importantes de cada resumo\n"
-        "- Manter a ordem cronológica das informações\n"
-        "- Usar linguagem fluida e natural\n\n"
-        "Retorne apenas o texto integrado, sem títulos, prefixos ou metacomentários."
+        "Consolide em um único texto coeso. Regras:\n"
+        "- Preserve TODOS os fatos específicos: nomes, números, termos e decisões\n"
+        "- Elimine apenas repetições literais da mesma informação\n"
+        "- Mantenha encadeamentos causais (o quê + por quê)\n"
+        "- Ordem cronológica, linguagem fluida, sem subtítulos ou marcadores\n\n"
+        "Retorne apenas o texto consolidado, sem prefixo, título ou metacomentário."
     )

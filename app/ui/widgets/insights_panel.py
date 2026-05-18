@@ -253,17 +253,13 @@ class InsightsPanel(QWidget):
         lay_proc.addWidget(self._btn_cancelar, alignment=Qt.AlignmentFlag.AlignCenter)
         self._stack.addWidget(proc_w)
 
-        # ── Page 2: pronto (scroll para conteúdos longos) ─────────────────────
-        ready_scroll = QScrollArea()
-        ready_scroll.setWidgetResizable(True)
-        ready_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        # ── Page 2: pronto ────────────────────────────────────────────────────
+        # Barra de ações fixada FORA do scroll (sempre visível)
+        ready_outer = QWidget()
+        lay_outer = QVBoxLayout(ready_outer)
+        lay_outer.setContentsMargins(4, 4, 4, 4)
+        lay_outer.setSpacing(4)
 
-        ready_w = QWidget()
-        lay_ready = QVBoxLayout(ready_w)
-        lay_ready.setContentsMargins(4, 4, 4, 4)
-        lay_ready.setSpacing(6)
-
-        # Barra de ações
         bar = QHBoxLayout()
         lbl_pronto = QLabel("✅  Insights prontos")
         lbl_pronto.setObjectName("insightReadyLabel")
@@ -286,7 +282,17 @@ class InsightsPanel(QWidget):
         bar.addWidget(btn_exp_md)
         bar.addWidget(btn_exp_txt)
         bar.addWidget(btn_regenerar)
-        lay_ready.addLayout(bar)
+        lay_outer.addLayout(bar)
+
+        # Conteúdo rolável
+        ready_scroll = QScrollArea()
+        ready_scroll.setWidgetResizable(True)
+        ready_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+
+        ready_w = QWidget()
+        lay_ready = QVBoxLayout(ready_w)
+        lay_ready.setContentsMargins(0, 0, 0, 0)
+        lay_ready.setSpacing(6)
 
         # Resumo
         grp_resumo = QGroupBox("Resumo")
@@ -319,7 +325,8 @@ class InsightsPanel(QWidget):
         lay_ready.addWidget(grp_hl)
 
         ready_scroll.setWidget(ready_w)
-        self._stack.addWidget(ready_scroll)
+        lay_outer.addWidget(ready_scroll)
+        self._stack.addWidget(ready_outer)
 
     # ── Slots privados ────────────────────────────────────────────────────────
 

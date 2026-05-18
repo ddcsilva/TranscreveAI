@@ -21,15 +21,15 @@ def build_chunk_prompt(chunk: SemanticChunk, chunk_index: int, total_chunks: int
     duration_str = f"{minutes}m{seconds:02d}s" if minutes else f"{seconds}s"
 
     return (
-        "Você é um assistente especializado em sumarização de transcrições de áudio.\n\n"
-        f"Abaixo está o trecho {chunk_index} de {total_chunks} de uma transcrição "
-        f"(duração: {duration_str}, aproximadamente {chunk.token_count} tokens):\n\n"
+        "Você é analista de conteúdo especializado em transcrições de áudio em português brasileiro.\n\n"
+        f"Trecho {chunk_index}/{total_chunks} — duração: {duration_str}\n\n"
         "---\n"
         f"{chunk.text}\n"
         "---\n\n"
-        "Escreva um resumo conciso deste trecho em português. Preserve:\n"
-        "- Os tópicos e assuntos principais discutidos\n"
-        "- Conclusões, decisões ou compromissos mencionados\n"
-        "- Nomes próprios, siglas e termos técnicos relevantes\n\n"
-        "Seja objetivo. Não inclua saudações, introduções nem metacomentários sobre o texto."
+        "Resuma este trecho em português brasileiro (máx. 5 frases densas). Obrigatório:\n"
+        "- Mencione nomes próprios, siglas, termos técnicos e números exatos quando presentes\n"
+        "- Inclua decisões, conclusões e compromissos explicitamente mencionados\n"
+        "- Preserve relações causais (o quê + por quê)\n\n"
+        "PROIBIDO: introduções como 'Neste trecho…', 'O texto trata…'; "
+        "frases sem nenhum detalhe concreto; informações não presentes no trecho."
     )

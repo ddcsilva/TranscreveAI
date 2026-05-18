@@ -24,19 +24,23 @@ class Topic:
 
 def _build_topics_prompt(summary: str) -> str:
     return (
-        "Analise o resumo abaixo e extraia os TÓPICOS CONCRETOS discutidos.\n\n"
-        "Retorne APENAS um array JSON válido:\n"
-        '[\n  {"topic": "Nome específico do tópico", "relevance": 0.95},\n  ...\n]\n\n'
-        "Regras:\n"
-        '- Cada "topic" deve mencionar algo ESPECÍFICO do conteúdo (nome de conceito, processo, decisão, pessoa ou dado)\n'
-        '- Evite tópicos genéricos como "Introdução", "Contexto Geral", "Visão Geral", "Apresentação"\n'
-        '- "relevance": 0.0 a 1.0 (1.0 = mais central para o conteúdo)\n'
-        f"- Entre 3 e {_MAX_TOPICS} tópicos, ordenados por relevância decrescente\n"
-        "- Nenhum texto antes ou depois do array JSON\n\n"
+        "Você é analista temático especializado em identificar assuntos concretos de transcrições em português brasileiro.\n\n"
         "Resumo:\n"
         "---\n"
         f"{summary.strip()}\n"
-        "---"
+        "---\n\n"
+        "Extraia os tópicos CONCRETOS presentes. Responda SOMENTE com JSON:\n"
+        '[\n'
+        '  {"topic": "<nome específico do tópico>", "relevance": <0.0–1.0>}\n'
+        ']\n\n'
+        "Critérios:\n"
+        '- "topic": nome de conceito técnico, processo, decisão, produto, pessoa ou dado real — máx 100 chars\n'
+        '- Calibração de "relevance": 0.9–1.0 = tema central recorrente; '
+        '0.7–0.89 = tema secundário relevante; abaixo de 0.7 = mencionado mas não central\n'
+        f'- Entre 3 e {_MAX_TOPICS} tópicos, ordem decrescente de relevância\n'
+        '- PROIBIDO: "Introdução", "Contexto", "Visão Geral", "Apresentação", '
+        '"Outros", "Considerações Finais" ou qualquer título genérico\n'
+        "- Retorne apenas o array JSON, sem texto antes ou depois"
     )
 
 
