@@ -70,7 +70,7 @@ class Settings(BaseSettings):
 
     # --- Gemini (cloud opcional) ---
     gemini_api_key: str | None = Field(default=None, alias="GEMINI_API_KEY")
-    gemini_model: str = "gemini-2.5-flash-preview-05-20"
+    gemini_model: str = "gemini-3-flash-preview"
     gemini_timeout_sec: float = Field(default=60.0, ge=5.0)
 
     @field_validator("language", mode="before")

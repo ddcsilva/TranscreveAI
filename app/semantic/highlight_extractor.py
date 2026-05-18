@@ -12,7 +12,7 @@ from app.semantic._json_parser import parse_json_array
 
 log = get_logger(__name__)
 
-_MIN_IMPORTANCE = 0.6
+_MIN_IMPORTANCE = 0.65
 _MAX_PER_CHUNK = 3
 _CONTENT_MAX_LEN = 500
 
@@ -33,18 +33,20 @@ def _build_highlight_prompt(chunk: SemanticChunk) -> str:
     time_range = f"{start_m}:{start_s:02d}–{end_m}:{end_s:02d}"
 
     return (
-        f"Analise o trecho da transcrição abaixo ({time_range}) "
-        "e identifique os momentos de alta importância.\n\n"
-        "Retorne APENAS um array JSON válido:\n"
+        f"Analise o trecho da transcrição ({time_range}) abaixo.\n\n"
+        "Identifique APENAS momentos genuinamente importantes:\n"
+        "- Definições-chave de conceitos ou termos\n"
+        "- Decisões, anuúncios ou conclusões\n"
+        "- Números, fatos ou dados específicos\n"
+        "- Alertas, avisos ou pontos de atenção críticos\n"
+        "- Insights ou afirmações notáveis\n\n"
+        "NÃO inclua: transições, repetições, conteúdo introdutório óbvio ou frases genéricas.\n\n"
+        "Retorne APENAS um array JSON:\n"
         "[\n"
-        '  {"content": "Descrição concisa do momento", "importance": 0.9},\n'
+        '  {"content": "Descrição objetiva do momento (máx 200 char)", "importance": 0.9},\n'
         "  ...\n"
         "]\n\n"
-        "Onde:\n"
-        '- "content": descrição objetiva (máximo 200 caracteres)\n'
-        f'- "importance": 0.0 a 1.0 — inclua apenas momentos com importance >= {_MIN_IMPORTANCE}\n\n'
-        f"Retorne [] se não houver momentos relevantes. "
-        f"Máximo {_MAX_PER_CHUNK} itens.\n\n"
+        f"importance >= {_MIN_IMPORTANCE} obrigatório. Máximo {_MAX_PER_CHUNK} itens. [] se nenhum.\n\n"
         "Trecho:\n"
         "---\n"
         f"{chunk.text.strip()}\n"

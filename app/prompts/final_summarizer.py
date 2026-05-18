@@ -32,16 +32,19 @@ def build_final_prompt(
     content = "\n\n".join(s.strip() for s in summaries)
 
     return (
-        "Você é um assistente especializado em síntese de conteúdo.\n\n"
+        "Você é um especialista em síntese de conteúdo.\n\n"
         f"A seguir está o conteúdo consolidado{duration_context}:\n\n"
         f"{content}\n\n"
-        "Com base nesse conteúdo, crie um **resumo executivo** em português "
-        "com a seguinte estrutura:\n\n"
+        "Produza um resumo executivo em português com a estrutura:\n\n"
         "## Visão Geral\n"
-        "(2–3 frases descrevendo o tema e contexto geral)\n\n"
+        "(2–3 frases específicas sobre o tema — mencione nomes, conceitos e assuntos concretos)\n\n"
         "## Principais Pontos\n"
-        "(lista de 3–7 tópicos-chave discutidos)\n\n"
+        "(lista de 3–7 pontos, cada um com detalhe concreto do conteúdo — sem generalizações vazias)\n\n"
         "## Conclusões\n"
-        "(decisões, compromissos ou próximos passos — omita se não houver)\n\n"
-        "Use markdown para formatação. Seja direto e informativo."
+        "(decisões, compromissos ou próximos passos — OMITA esta seção se não houver)\n\n"
+        "Regras importantes:\n"
+        "- Comece diretamente com '## Visão Geral' — sem frases de introdução\n"
+        "- Seja específico: mencione nomes, números, termos e conceitos reais do conteúdo\n"
+        "- Não use frases genéricas como 'o conteúdo aborda', 'o material apresenta'\n"
+        "- Use markdown para formatação"
     )

@@ -436,6 +436,33 @@ class MainWindow(QMainWindow):
         self._rt_blocos: dict[tuple[str, int], int] = {}
         return w
 
+    @Slot(int)
+    def _ao_llm_modelo_mudou(self, index: int) -> None:
+        """Atualiza settings quando o usuário troca o modelo de IA de insights."""
+        data = self.cfg_llm_modelo.itemData(index)
+        if data is None:
+            return
+        provider, model_id = data
+        self.settings.llm_provider = provider  # type: ignore[assignment]
+        if provider == "ollama":
+            self.settings.ollama_model = model_id
+        else:
+            self.settings.gemini_model = model_id
+        # Persiste para o próximo início da aplicação
+        try:
+            from pathlib import Path
+
+            from dotenv import set_key
+
+            env_file = str(Path(__file__).resolve().parent.parent.parent / ".env")
+            set_key(env_file, "TRANSCREVEAI_LLM_PROVIDER", provider)
+            if provider == "ollama":
+                set_key(env_file, "TRANSCREVEAI_OLLAMA_MODEL", model_id)
+            else:
+                set_key(env_file, "TRANSCREVEAI_GEMINI_MODEL", model_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("main_window.llm_persist_failed", error=str(exc))
+
     @Slot()
     def _ao_perfil_mudou(self) -> None:
         from app.settings.profiles import get_profile
@@ -604,6 +631,68 @@ class MainWindow(QMainWindow):
         nota_hf.setObjectName("noteLabel")
         form_dia.addRow(nota_hf)
         layout.addWidget(caixa_dia)
+
+        # IA — Modelo de Insights
+        _LLM_MODELOS = [
+            # ── Ollama (local) ────────────────────────────────────────────
+            ("Qwen3 8B — local (Ollama)",                  "ollama", "qwen3:8b"),
+            ("Qwen3 14B — local (Ollama) ★",               "ollama", "qwen3:14b"),
+            # ── Google Gemini (cloud) ─────────────────────────────────────
+            ("Gemini 3 Flash Preview ★ — cloud (Google)", "gemini", "gemini-3-flash-preview"),
+            ("Gemini 3.1 Flash Lite — cloud (Google)",    "gemini", "gemini-3.1-flash-lite"),
+            ("Gemini 2.5 Flash — cloud (Google)",         "gemini", "gemini-2.5-flash"),
+            ("Gemini 2.5 Flash Lite — cloud (Google)",    "gemini", "gemini-2.5-flash-lite"),
+            ("Gemini 3.1 Pro Preview — cloud (Google)",   "gemini", "gemini-3.1-pro-preview"),
+            ("Gemini 2.5 Pro — cloud (Google)",           "gemini", "gemini-2.5-pro"),
+        ]
+        caixa_llm = QGroupBox("IA — Modelo de Insights")
+        form_llm = QFormLayout(caixa_llm)
+        form_llm.setVerticalSpacing(10)
+
+        self.cfg_llm_modelo = QComboBox()
+        for rotulo, provider, model_id in _LLM_MODELOS:
+            self.cfg_llm_modelo.addItem(rotulo, (provider, model_id))
+        self.cfg_llm_modelo.setToolTip(
+            "Modelo usado para gerar Resumo, Tópicos e Destaques.\n\n"
+            "Qwen3 8B / 14B → IA local via Ollama (sem internet, sem API key)\n"
+            "Gemini Flash    → cloud Google (requer GEMINI_API_KEY no .env)"
+        )
+        # Selecionar o modelo atualmente configurado
+        _cur_provider = getattr(self.settings, "llm_provider", "ollama")
+        _cur_model = (
+            getattr(self.settings, "gemini_model", "")
+            if _cur_provider == "gemini"
+            else getattr(self.settings, "ollama_model", "qwen3:14b")
+        )
+        for _i in range(self.cfg_llm_modelo.count()):
+            _p, _m = self.cfg_llm_modelo.itemData(_i)
+            if _p == _cur_provider and _m == _cur_model:
+                self.cfg_llm_modelo.setCurrentIndex(_i)
+                break
+        self.cfg_llm_modelo.currentIndexChanged.connect(self._ao_llm_modelo_mudou)
+        form_llm.addRow("Modelo:", self.cfg_llm_modelo)
+
+        _gemini_status = (
+            "✅ chave configurada"
+            if getattr(self.settings, "gemini_api_key", None)
+            else "⚪ sem chave — adicione GEMINI_API_KEY no .env para usar Gemini"
+        )
+        self._lbl_gemini_status = QLabel(_gemini_status)
+        self._lbl_gemini_status.setWordWrap(True)
+        self._lbl_gemini_status.setObjectName("noteLabel")
+        form_llm.addRow("Gemini API Key:", self._lbl_gemini_status)
+
+        self.cfg_auto_insights = QCheckBox("Gerar insights automaticamente ao concluir transcrição")
+        self.cfg_auto_insights.setChecked(getattr(self.settings, "auto_insights", False))
+        self.cfg_auto_insights.setToolTip(
+            "Quando ativo, o pipeline de resumo/tópicos/destaques é iniciado\n"
+            "automaticamente assim que uma transcrição batch é concluída."
+        )
+        self.cfg_auto_insights.toggled.connect(
+            lambda checked: setattr(self.settings, "auto_insights", checked)
+        )
+        form_llm.addRow(self.cfg_auto_insights)
+        layout.addWidget(caixa_llm)
 
         layout.addStretch(1)
         scroll.setWidget(inner)

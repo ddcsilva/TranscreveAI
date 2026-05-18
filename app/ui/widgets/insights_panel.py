@@ -1,8 +1,12 @@
 """Painel de Insights: Resumo, Tópicos e Destaques de uma sessão."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
+    QFileDialog,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -45,6 +49,44 @@ def _relevance_color(relevance: float) -> str:
     if relevance >= 0.50:
         return "#f57c00"  # laranja
     return "#546e7a"      # cinza-azulado
+
+
+def _build_export_md(summary: str, topics: list, highlights: list) -> str:
+    lines = ["# Insights\n", "## Resumo\n", summary.strip(), ""]
+    if topics:
+        lines += ["\n## Tópicos Principais\n"]
+        for row in topics:
+            pct = int(row["relevance"] * 100)
+            lines.append(f"- {row['topic']} ({pct}%)")
+    if highlights:
+        lines += ["\n## Destaques\n"]
+        for row in highlights:
+            ts_s = _fmt_seconds(row["start_seconds"])
+            ts_e = _fmt_seconds(row["end_seconds"])
+            pct = int(row["importance"] * 100)
+            lines.append(f"- [{ts_s}–{ts_e}] ⭐{pct}%  {row['content']}")
+    return "\n".join(lines)
+
+
+def _build_export_txt(summary: str, topics: list, highlights: list) -> str:
+    import re
+    clean = re.sub(r"[#*_`]", "", summary)
+    sep = "=" * 40
+    lines = ["RESUMO", sep, clean.strip(), ""]
+    if topics:
+        lines += ["TÓPICOS PRINCIPAIS", sep]
+        for row in topics:
+            pct = int(row["relevance"] * 100)
+            lines.append(f"• {row['topic']} ({pct}%)")
+        lines.append("")
+    if highlights:
+        lines += ["DESTAQUES", sep]
+        for row in highlights:
+            ts_s = _fmt_seconds(row["start_seconds"])
+            ts_e = _fmt_seconds(row["end_seconds"])
+            pct = int(row["importance"] * 100)
+            lines.append(f"[{ts_s}–{ts_e}] {pct}%  {row['content']}")
+    return "\n".join(lines)
 
 
 class InsightsPanel(QWidget):
@@ -228,8 +270,21 @@ class InsightsPanel(QWidget):
         btn_regenerar = QPushButton("🔄  Regerar")
         btn_regenerar.setToolTip("Descarta os insights atuais e os regenera via IA.")
         btn_regenerar.clicked.connect(self._ao_regenerar)
+        btn_copiar = QPushButton("📋")
+        btn_copiar.setToolTip("Copiar insights para área de transferência")
+        btn_copiar.setFixedWidth(32)
+        btn_copiar.clicked.connect(lambda: self._ao_exportar("clipboard"))
+        btn_exp_md = QPushButton("⬇ .md")
+        btn_exp_md.setToolTip("Exportar como Markdown (.md)")
+        btn_exp_md.clicked.connect(lambda: self._ao_exportar("md"))
+        btn_exp_txt = QPushButton("⬇ .txt")
+        btn_exp_txt.setToolTip("Exportar como texto simples (.txt)")
+        btn_exp_txt.clicked.connect(lambda: self._ao_exportar("txt"))
         bar.addWidget(lbl_pronto)
         bar.addStretch(1)
+        bar.addWidget(btn_copiar)
+        bar.addWidget(btn_exp_md)
+        bar.addWidget(btn_exp_txt)
         bar.addWidget(btn_regenerar)
         lay_ready.addLayout(bar)
 
@@ -240,7 +295,6 @@ class InsightsPanel(QWidget):
         self._txt_resumo = QTextEdit()
         self._txt_resumo.setReadOnly(True)
         self._txt_resumo.setMinimumHeight(80)
-        self._txt_resumo.setMaximumHeight(180)
         lay_r.addWidget(self._txt_resumo)
         lay_ready.addWidget(grp_resumo)
 
@@ -286,6 +340,40 @@ class InsightsPanel(QWidget):
         self._lbl_progresso.setText("Cancelando…")
         self._btn_cancelar.setEnabled(False)
         self.cancel_requested.emit(self._session_id)
+
+    def _ao_exportar(self, fmt: str) -> None:
+        """Exporta insights como .md, .txt ou copia para clipboard."""
+        if not self._session_id:
+            return
+        try:
+            from app.database.connection import get_connection
+            from app.repositories.ai_repository import AIRepository
+            repo = AIRepository(get_connection())
+            summary = repo.get_final_summary(self._session_id) or ""
+            topics = repo.get_topics(self._session_id)
+            highlights = repo.get_highlights(self._session_id)
+        except Exception as exc:  # noqa: BLE001
+            log.error("insights_panel.export_failed", exc=str(exc))
+            return
+
+        if fmt == "clipboard":
+            text = _build_export_txt(summary, topics, highlights)
+            QGuiApplication.clipboard().setText(text)
+            return
+
+        if fmt == "md":
+            text = _build_export_md(summary, topics, highlights)
+            filter_str = "Markdown (*.md)"
+            default = f"insights_{self._session_id[:8]}.md"
+        else:
+            text = _build_export_txt(summary, topics, highlights)
+            filter_str = "Texto (*.txt)"
+            default = f"insights_{self._session_id[:8]}.txt"
+
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar Insights", default, filter_str)
+        if path:
+            Path(path).write_text(text, encoding="utf-8")
+            log.info("insights_panel.exported", path=path)
 
     @Slot()
     def _ao_regenerar(self) -> None:
@@ -345,8 +433,8 @@ class InsightsPanel(QWidget):
             self.apply_error(self._session_id or "", str(exc))
             return
 
-        # Resumo
-        self._txt_resumo.setPlainText(summary)
+        # Resumo — renderiza markdown
+        self._txt_resumo.setMarkdown(summary)
 
         # Tópicos — chips HTML
         if topics:

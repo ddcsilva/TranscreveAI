@@ -66,8 +66,13 @@ class GeminiClient:
                 "SDK google-genai não instalado. Instale com: pip install 'google-genai>=1.0,<2.0'"
             ) from exc
 
-        # http_options.timeout aceita milissegundos no SDK
-        http_options = genai_types.HttpOptions(timeout=int(self._timeout * 1000))
+        # http_options.timeout aceita milissegundos no SDK.
+        # api_version='v1beta' é o padrão do SDK e suporta modelos Preview
+        # (ex.: gemini-3-flash-preview). 'v1' é apenas para modelos estáveis.
+        http_options = genai_types.HttpOptions(
+            timeout=int(self._timeout * 1000),
+            api_version="v1beta",
+        )
         return genai.Client(api_key=self._api_key, http_options=http_options)
 
     async def _get_client(self) -> Any:
@@ -161,22 +166,14 @@ class GeminiClient:
                 yield text
 
     async def is_available(self) -> bool:
-        """Retorna True se o cliente pode ser construído e a API responde.
+        """Retorna True se a API key está configurada.
 
-        Faz um request mínimo (``generate_content`` com prompt de 1 token).
+        Para serviços cloud, a disponibilidade real é verificada
+        implicitamente na primeira chamada a ``chat()``.
+        Fazer uma chamada de geração só para checar perde tempo e pode
+        falhar por modelo inválido, quota ou timeout curto.
         """
-        if not self._api_key:
-            return False
-        try:
-            client = await self._get_client()
-            await asyncio.wait_for(
-                client.aio.models.generate_content(model=self.model, contents="ok"),
-                timeout=5.0,
-            )
-            return True
-        except Exception as exc:  # noqa: BLE001
-            log.debug("gemini.is_available.false", error=str(exc))
-            return False
+        return bool(self._api_key)
 
 
 def _is_retryable(exc: BaseException) -> bool:

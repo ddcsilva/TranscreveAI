@@ -24,14 +24,15 @@ class Topic:
 
 def _build_topics_prompt(summary: str) -> str:
     return (
-        "Analise o resumo executivo abaixo e extraia os tópicos principais discutidos.\n\n"
-        "Retorne APENAS um array JSON válido com o seguinte formato:\n"
-        '[\n  {"topic": "Nome do tópico", "relevance": 0.95},\n  ...\n]\n\n'
-        "Onde:\n"
-        '- "topic": nome curto e descritivo (máximo 120 caracteres)\n'
-        '- "relevance": relevância de 0.0 a 1.0 (1.0 = mais relevante)\n\n'
-        f"Inclua entre 3 e {_MAX_TOPICS} tópicos, ordenados por relevância decrescente.\n"
-        "Não inclua texto antes ou depois do array JSON.\n\n"
+        "Analise o resumo abaixo e extraia os TÓPICOS CONCRETOS discutidos.\n\n"
+        "Retorne APENAS um array JSON válido:\n"
+        '[\n  {"topic": "Nome específico do tópico", "relevance": 0.95},\n  ...\n]\n\n'
+        "Regras:\n"
+        '- Cada "topic" deve mencionar algo ESPECÍFICO do conteúdo (nome de conceito, processo, decisão, pessoa ou dado)\n'
+        '- Evite tópicos genéricos como "Introdução", "Contexto Geral", "Visão Geral", "Apresentação"\n'
+        '- "relevance": 0.0 a 1.0 (1.0 = mais central para o conteúdo)\n'
+        f"- Entre 3 e {_MAX_TOPICS} tópicos, ordenados por relevância decrescente\n"
+        "- Nenhum texto antes ou depois do array JSON\n\n"
         "Resumo:\n"
         "---\n"
         f"{summary.strip()}\n"
