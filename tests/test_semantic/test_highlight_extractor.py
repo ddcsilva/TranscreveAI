@@ -1,4 +1,5 @@
 """Testes para HighlightExtractor."""
+
 from __future__ import annotations
 
 import json
@@ -7,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.chunking.chunker import SemanticChunk
-from app.semantic.highlight_extractor import Highlight, HighlightExtractor
-
+from app.semantic.highlight_extractor import HighlightExtractor
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def _make_chunk(idx: int, start: float = 0.0, end: float = 30.0) -> SemanticChunk:
     return SemanticChunk(
@@ -32,12 +33,15 @@ def _make_llm(response: str) -> MagicMock:
 
 # ── Testes ────────────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_extract_highlights_from_valid_json() -> None:
-    raw = json.dumps([
-        {"content": "Decisão importante sobre arquitetura", "importance": 0.9},
-        {"content": "Menção a prazo crítico", "importance": 0.75},
-    ])
+    raw = json.dumps(
+        [
+            {"content": "Decisão importante sobre arquitetura", "importance": 0.9},
+            {"content": "Menção a prazo crítico", "importance": 0.75},
+        ]
+    )
     llm = _make_llm(raw)
     extractor = HighlightExtractor(llm)
     highlights = await extractor.extract("sess", [_make_chunk(0)])
@@ -62,17 +66,19 @@ async def test_extract_highlights_sets_chunk_timestamps() -> None:
 
 @pytest.mark.asyncio
 async def test_extract_highlights_filters_below_min_importance() -> None:
-    raw = json.dumps([
-        {"content": "Importante", "importance": 0.9},
-        {"content": "Irrelevante", "importance": 0.3},  # abaixo de 0.6
-        {"content": "Limítrofe", "importance": 0.6},   # exatamente no limite
-    ])
+    raw = json.dumps(
+        [
+            {"content": "Importante", "importance": 0.9},
+            {"content": "Irrelevante", "importance": 0.649},  # abaixo de 0.65
+            {"content": "Limítrofe", "importance": 0.65},  # exatamente no limite
+        ]
+    )
     llm = _make_llm(raw)
     extractor = HighlightExtractor(llm)
     highlights = await extractor.extract("sess", [_make_chunk(0)])
 
     importances = [h.importance for h in highlights]
-    assert all(i >= 0.6 for i in importances)
+    assert importances == [0.9, 0.65]
     assert len(highlights) == 2  # "Irrelevante" filtrado
 
 
@@ -123,10 +129,9 @@ async def test_extract_highlights_multiple_chunks_combined() -> None:
 @pytest.mark.asyncio
 async def test_extract_highlights_max_per_chunk() -> None:
     """Máximo de 3 highlights por chunk."""
-    raw = json.dumps([
-        {"content": f"Highlight {i}", "importance": round(0.9 - i * 0.05, 2)}
-        for i in range(10)
-    ])
+    raw = json.dumps(
+        [{"content": f"Highlight {i}", "importance": round(0.9 - i * 0.05, 2)} for i in range(10)]
+    )
     llm = _make_llm(raw)
     extractor = HighlightExtractor(llm)
     highlights = await extractor.extract("sess", [_make_chunk(0)])
@@ -135,9 +140,11 @@ async def test_extract_highlights_max_per_chunk() -> None:
 
 @pytest.mark.asyncio
 async def test_extract_highlights_clamps_importance() -> None:
-    raw = json.dumps([
-        {"content": "Acima do limite", "importance": 1.5},
-    ])
+    raw = json.dumps(
+        [
+            {"content": "Acima do limite", "importance": 1.5},
+        ]
+    )
     llm = _make_llm(raw)
     extractor = HighlightExtractor(llm)
     highlights = await extractor.extract("sess", [_make_chunk(0)])

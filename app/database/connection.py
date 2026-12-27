@@ -1,4 +1,5 @@
 """Conexao SQLite com inicializacao idempotente."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -44,9 +45,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
         if existing < SCHEMA_VERSION:
             if existing < 3:
                 # v2 → v3: popular índice FTS5 com dados históricos
-                conn.execute(
-                    "INSERT INTO segments_fts(rowid, text) SELECT id, text FROM segments"
-                )
+                conn.execute("INSERT INTO segments_fts(rowid, text) SELECT id, text FROM segments")
                 conn.execute(
                     "INSERT INTO realtime_events_fts(rowid, text)"
                     " SELECT id, text FROM realtime_events"

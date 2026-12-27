@@ -1,4 +1,5 @@
 """Camada de transcricao: schemas, engine, pipeline, model manager, segmentacao."""
+
 from .engine import TranscriptionEngine
 from .model_manager import ModelManager, get_model_manager
 from .pipeline import CancelledError, OfflinePipeline

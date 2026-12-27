@@ -1,4 +1,5 @@
 """Testes unitários para engine de transcrição, model_manager e pipeline."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -7,9 +8,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from app.transcription.engine import (
+    _DEFAULT_VAD_PARAMS,
     _resolve_compute_type,
     _resolve_device,
-    _DEFAULT_VAD_PARAMS,
 )
 from app.transcription.model_manager import ModelManager
 from app.transcription.schemas import (
@@ -19,10 +20,10 @@ from app.transcription.schemas import (
 )
 from app.transcription.segmentation import VadConfig, VadService
 
-
 # ---------------------------------------------------------------------------
 # _resolve_device
 # ---------------------------------------------------------------------------
+
 
 def test_resolve_device_passthrough_cuda() -> None:
     assert _resolve_device("cuda") == "cuda"
@@ -42,6 +43,7 @@ def test_resolve_device_auto_no_torch_falls_back_to_cpu() -> None:
 # ---------------------------------------------------------------------------
 # _resolve_compute_type
 # ---------------------------------------------------------------------------
+
 
 def test_resolve_compute_type_passthrough() -> None:
     assert _resolve_compute_type("cuda", "float16") == "float16"
@@ -63,7 +65,7 @@ def test_resolve_compute_type_auto_cuda_low_vram() -> None:
     """GPUs com < 8 GB VRAM (ex: RTX 4050 6GB) devem usar int8_float16."""
     mock_torch = MagicMock()
     mock_torch.cuda.is_available.return_value = True
-    mock_torch.cuda.get_device_properties.return_value.total_memory = 6 * 1024 ** 3  # 6 GB
+    mock_torch.cuda.get_device_properties.return_value.total_memory = 6 * 1024**3  # 6 GB
     with patch.dict("sys.modules", {"torch": mock_torch}):
         result = _resolve_compute_type("cuda", "auto")
     assert result == "int8_float16"
@@ -73,7 +75,7 @@ def test_resolve_compute_type_auto_cuda_high_vram_ampere() -> None:
     """GPUs com >= 8 GB VRAM e suporte bfloat16 (Ampere+) devem usar bfloat16."""
     mock_torch = MagicMock()
     mock_torch.cuda.is_available.return_value = True
-    mock_torch.cuda.get_device_properties.return_value.total_memory = 12 * 1024 ** 3  # 12 GB
+    mock_torch.cuda.get_device_properties.return_value.total_memory = 12 * 1024**3  # 12 GB
     mock_torch.cuda.is_bf16_supported.return_value = True
     with patch.dict("sys.modules", {"torch": mock_torch}):
         result = _resolve_compute_type("cuda", "auto")
@@ -83,6 +85,7 @@ def test_resolve_compute_type_auto_cuda_high_vram_ampere() -> None:
 # ---------------------------------------------------------------------------
 # TranscriptionParams — defaults de produção
 # ---------------------------------------------------------------------------
+
 
 def test_transcription_params_default_model_is_turbo() -> None:
     """Modelo padrão deve ser 'turbo' — 8x mais rápido que large-v3."""
@@ -132,6 +135,7 @@ def test_transcription_params_no_speech_threshold() -> None:
 # VadConfig — defaults conservadores
 # ---------------------------------------------------------------------------
 
+
 def test_vad_config_min_silence_ms_not_aggressive() -> None:
     """500ms era muito agressivo. Padrão correto deve ser >= 1000ms."""
     config = VadConfig()
@@ -174,6 +178,7 @@ def test_vad_service_disabled_returns_none() -> None:
 # DEFAULT_VAD_PARAMS (engine)
 # ---------------------------------------------------------------------------
 
+
 def test_default_vad_params_not_aggressive() -> None:
     """VAD hardcoded no engine não deve usar 500ms de silêncio mínimo."""
     assert _DEFAULT_VAD_PARAMS["min_silence_duration_ms"] >= 1000
@@ -186,6 +191,7 @@ def test_default_vad_params_has_speech_pad() -> None:
 # ---------------------------------------------------------------------------
 # ModelManager — cache singleton
 # ---------------------------------------------------------------------------
+
 
 def test_model_manager_caches_model() -> None:
     """O mesmo (name, device, compute_type) não deve recarregar o modelo."""
@@ -228,21 +234,25 @@ def test_model_manager_clear_removes_cache() -> None:
 # Pipeline — limpeza do WAV temporário em exceção
 # ---------------------------------------------------------------------------
 
+
 def test_pipeline_cleans_tmp_wav_on_transcription_error(tmp_path: Path) -> None:
     """O WAV temporário deve ser deletado mesmo quando a transcrição falha."""
     from app.transcription.pipeline import OfflinePipeline
     from app.transcription.schemas import TranscriptionParams
 
     # Cria um arquivo WAV fake que simula o temporário
-    fake_wav = tmp_path / "job123.wav"
-    fake_wav.write_bytes(b"RIFF fake")
+    produced = []
+
+    def extract(_source, path, **kwargs):
+        path.write_bytes(b"RIFF fake")
+        produced.append(path)
 
     params = TranscriptionParams(model="tiny", device="cpu", compute_type="int8")
     pipeline = OfflinePipeline(params)
 
     with (
         patch("app.transcription.pipeline.probe") as mock_probe,
-        patch("app.transcription.pipeline.extract_to_wav", return_value=fake_wav),
+        patch("app.transcription.pipeline.extract_to_wav", side_effect=extract),
         patch("app.transcription.pipeline.TranscriptionEngine") as mock_engine_cls,
         patch("app.transcription.pipeline.get_settings") as mock_settings,
     ):
@@ -256,7 +266,9 @@ def test_pipeline_cleans_tmp_wav_on_transcription_error(tmp_path: Path) -> None:
             pipeline.run("job123", tmp_path / "audio.mp3")
 
     # O arquivo WAV deve ter sido deletado pelo bloco finally
-    assert not fake_wav.exists(), "WAV temporário não foi limpo após exceção!"
+    assert len(produced) == 1 and not produced[0].exists(), (
+        "WAV temporário não foi limpo após exceção!"
+    )
 
 
 def test_pipeline_cleans_tmp_wav_on_success(tmp_path: Path) -> None:
@@ -264,8 +276,11 @@ def test_pipeline_cleans_tmp_wav_on_success(tmp_path: Path) -> None:
     from app.transcription.pipeline import OfflinePipeline
     from app.transcription.schemas import MediaInfo
 
-    fake_wav = tmp_path / "job456.wav"
-    fake_wav.write_bytes(b"RIFF fake")
+    produced = []
+
+    def extract(_source, path, **kwargs):
+        path.write_bytes(b"RIFF fake")
+        produced.append(path)
 
     params = TranscriptionParams(model="tiny", device="cpu", compute_type="int8")
     pipeline = OfflinePipeline(params)
@@ -280,7 +295,7 @@ def test_pipeline_cleans_tmp_wav_on_success(tmp_path: Path) -> None:
 
     with (
         patch("app.transcription.pipeline.probe", return_value=fake_media),
-        patch("app.transcription.pipeline.extract_to_wav", return_value=fake_wav),
+        patch("app.transcription.pipeline.extract_to_wav", side_effect=extract),
         patch("app.transcription.pipeline.TranscriptionEngine") as mock_engine_cls,
         patch("app.transcription.pipeline.get_settings") as mock_settings,
     ):
@@ -288,19 +303,27 @@ def test_pipeline_cleans_tmp_wav_on_success(tmp_path: Path) -> None:
         mock_engine = MagicMock()
         mock_engine.transcribe.return_value = (
             [],
-            {"language": "pt", "language_probability": 0.99, "duration": 3.0, "duration_after_vad": 2.5},
+            {
+                "language": "pt",
+                "language_probability": 0.99,
+                "duration": 3.0,
+                "duration_after_vad": 2.5,
+            },
         )
         mock_engine_cls.return_value = mock_engine
 
         result = pipeline.run("job456", tmp_path / "audio.mp3")
 
-    assert not fake_wav.exists(), "WAV temporário não foi limpo após sucesso!"
+    assert len(produced) == 1 and not produced[0].exists(), (
+        "WAV temporário não foi limpo após sucesso!"
+    )
     assert isinstance(result, TranscriptionResult)
 
 
 # ---------------------------------------------------------------------------
 # Segment — compression_ratio capturado
 # ---------------------------------------------------------------------------
+
 
 def test_segment_has_compression_ratio_field() -> None:
     seg = Segment(
@@ -321,6 +344,7 @@ def test_segment_compression_ratio_optional() -> None:
 # ---------------------------------------------------------------------------
 # Engine.transcribe — is_cancelled interrompe o loop antecipadamente
 # ---------------------------------------------------------------------------
+
 
 def test_engine_transcribe_is_cancelled_breaks_loop_early() -> None:
     """is_cancelled=True deve interromper a iteração antes de processar todos os segmentos."""
@@ -371,3 +395,39 @@ def test_engine_transcribe_is_cancelled_breaks_loop_early() -> None:
     assert len(segments) <= 1, (
         f"is_cancelled não interrompeu o loop: {len(segments)} segmentos processados"
     )
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_cleans_partial_extraction(tmp_path, monkeypatch, cancel):
+    from app.core.config import Settings
+    from app.transcription import pipeline
+    from app.transcription.schemas import MediaInfo
+
+    cfg = Settings(_env_file=None, data_dir=tmp_path)
+    cfg.ensure_dirs()
+    monkeypatch.setattr(pipeline, "get_settings", lambda: cfg)
+    monkeypatch.setattr(pipeline, "probe", lambda _: MediaInfo(path="demo.wav"))
+    captured = []
+
+    def extract(source, path, **kwargs):
+        assert path.is_relative_to(cfg.tmp_dir)
+        path.write_bytes(b"partial")
+        captured.append(path)
+        if not cancel:
+            raise OSError("interrompido")
+
+    monkeypatch.setattr(pipeline, "extract_to_wav", extract)
+    with pytest.raises(pipeline.CancelledError if cancel else OSError):
+        pipeline.OfflinePipeline(TranscriptionParams()).run(
+            "../job", "demo.wav", is_cancelled=lambda: bool(captured)
+        )
+    assert captured and not list(cfg.tmp_dir.iterdir())
+
+
+def test_speaker_by_total_overlap():
+    from app.diarization.diarizer import _assign_speaker
+
+    turns = [(0, 2, "A"), (2, 5, "B"), (5, 7, "A")]
+    assert _assign_speaker(0, 7, turns) == "A"
+    assert _assign_speaker(2, 6, turns) == "B"
+    assert _assign_speaker(7, 8, turns) is None

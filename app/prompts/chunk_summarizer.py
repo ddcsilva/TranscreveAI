@@ -1,4 +1,5 @@
 """Templates de prompt para sumarização de chunks individuais."""
+
 from __future__ import annotations
 
 from app.chunking.chunker import SemanticChunk
@@ -22,7 +23,7 @@ def build_chunk_prompt(chunk: SemanticChunk, chunk_index: int, total_chunks: int
 
     return (
         "Você é analista de conteúdo especializado em transcrições de áudio em português brasileiro.\n\n"
-        f"Trecho {chunk_index}/{total_chunks} — duração: {duration_str}\n\n"
+        f"Trecho {chunk_index} de {total_chunks} — duração: {duration_str}\n\n"
         "---\n"
         f"{chunk.text}\n"
         "---\n\n"

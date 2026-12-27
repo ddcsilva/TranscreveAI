@@ -1,6 +1,8 @@
 """Painel de Insights: Resumo, Tópicos e Destaques de uma sessão."""
+
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
@@ -48,7 +50,7 @@ def _relevance_color(relevance: float) -> str:
         return "#2e7d32"  # verde
     if relevance >= 0.50:
         return "#f57c00"  # laranja
-    return "#546e7a"      # cinza-azulado
+    return "#546e7a"  # cinza-azulado
 
 
 def _build_export_md(summary: str, topics: list, highlights: list) -> str:
@@ -70,6 +72,7 @@ def _build_export_md(summary: str, topics: list, highlights: list) -> str:
 
 def _build_export_txt(summary: str, topics: list, highlights: list) -> str:
     import re
+
     clean = re.sub(r"[#*_`]", "", summary)
     sep = "=" * 40
     lines = ["RESUMO", sep, clean.strip(), ""]
@@ -100,12 +103,12 @@ class InsightsPanel(QWidget):
     """
 
     generate_requested = Signal(str, str)  # (session_id, source_type)
-    cancel_requested = Signal(str)         # session_id
+    cancel_requested = Signal(str)  # session_id
     check_db_requested = Signal(str, str)  # (session_id, source_type)
 
-    _STATE_IDLE       = 0
+    _STATE_IDLE = 0
     _STATE_PROCESSING = 1
-    _STATE_READY      = 2
+    _STATE_READY = 2
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -333,6 +336,7 @@ class InsightsPanel(QWidget):
     @Slot()
     def _ao_gerar(self) -> None:
         if self._session_id and self._source_type:
+            self._btn_cancelar.setEnabled(True)
             self._progress_bar.setValue(0)
             self._lbl_progresso.setText("Iniciando…")
             self._stack.setCurrentIndex(self._STATE_PROCESSING)
@@ -355,6 +359,7 @@ class InsightsPanel(QWidget):
         try:
             from app.database.connection import get_connection
             from app.repositories.ai_repository import AIRepository
+
             repo = AIRepository(get_connection())
             summary = repo.get_final_summary(self._session_id) or ""
             topics = repo.get_topics(self._session_id)
@@ -386,12 +391,6 @@ class InsightsPanel(QWidget):
     def _ao_regenerar(self) -> None:
         if not self._session_id:
             return
-        try:
-            from app.database.connection import get_connection
-            from app.repositories.ai_repository import AIRepository
-            AIRepository(get_connection()).delete_insights(self._session_id)
-        except Exception as exc:  # noqa: BLE001
-            log.warning("insights_panel.delete_failed", exc=str(exc))
         self._progress_bar.setValue(0)
         self._lbl_progresso.setText("Iniciando…")
         self._btn_cancelar.setEnabled(True)
@@ -431,6 +430,7 @@ class InsightsPanel(QWidget):
         try:
             from app.database.connection import get_connection
             from app.repositories.ai_repository import AIRepository
+
             repo = AIRepository(get_connection())
             summary = repo.get_final_summary(self._session_id) or ""
             topics = repo.get_topics(self._session_id)
@@ -441,7 +441,7 @@ class InsightsPanel(QWidget):
             return
 
         # Resumo — renderiza markdown
-        self._txt_resumo.setMarkdown(summary)
+        self._txt_resumo.setPlainText(summary)
 
         # Tópicos — chips HTML
         if topics:
@@ -452,7 +452,7 @@ class InsightsPanel(QWidget):
                 chips.append(
                     f'<span style="background:{color};color:#fff;border-radius:4px;'
                     f'padding:2px 7px;margin:2px;white-space:nowrap;">'
-                    f'{row["topic"]} <small>({relevance}%)</small></span>'
+                    f"{escape(row['topic'])} <small>({relevance}%)</small></span>"
                 )
             self._lbl_topicos.setText("&nbsp;".join(chips))
         else:

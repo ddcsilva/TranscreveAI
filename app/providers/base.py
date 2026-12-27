@@ -1,4 +1,5 @@
 """Contratos base de providers de transcricao."""
+
 from __future__ import annotations
 
 import abc

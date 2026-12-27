@@ -1,4 +1,5 @@
 """Core: configuracao, logging, runtime e eventos."""
+
 from .config import Settings, get_settings
 from .events import JobStatus, JobStatusEvent, LogEvent, ProgressEvent, SegmentEvent
 from .logging import get_logger, setup_logging

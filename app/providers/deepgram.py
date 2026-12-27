@@ -3,6 +3,7 @@
 Lazy import — se o SDK nao estiver instalado, levanta `ProviderError` ao `start()`.
 Roda um asyncio loop em thread dedicada para nao bloquear a UI.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -71,7 +72,7 @@ class DeepgramRealtimeProvider(RealtimeProvider):
                 from deepgram import AsyncDeepgramClient  # noqa: F401
             except ImportError as e:
                 raise ProviderError(
-                    "Pacote deepgram-sdk nao instalado. Rode: pip install -e \".[cloud]\""
+                    'Pacote deepgram-sdk nao instalado. Rode: pip install -e ".[cloud]"'
                 ) from e
         self._stop_event.clear()
         self._loop_thread = threading.Thread(
@@ -104,7 +105,7 @@ class DeepgramRealtimeProvider(RealtimeProvider):
         try:
             loop.run_until_complete(self._stream())
         except Exception as e:  # noqa: BLE001
-            log.error("deepgram_stream_failed", error=str(e))
+            log.error("deepgram_stream_failed", error=type(e).__name__)
         finally:
             loop.close()
             self._loop = None
@@ -143,7 +144,7 @@ class DeepgramRealtimeProvider(RealtimeProvider):
                 # alguns transports expoe send() generico
                 await connection.send(chunk)
             except Exception as e:  # noqa: BLE001
-                log.warning("deepgram_send_error", error=str(e))
+                log.warning("deepgram_send_error", error=type(e).__name__)
                 break
         # SDK v7: send_close_stream() sinaliza fim do stream; fallback para testes.
         try:
@@ -152,9 +153,9 @@ class DeepgramRealtimeProvider(RealtimeProvider):
             try:
                 await connection.finish()
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("deepgram_finish_failed")
         except Exception:  # noqa: BLE001
-            pass
+            log.warning("deepgram_close_failed")
 
     async def _receive(self, connection: Any) -> None:
         async for message in connection:

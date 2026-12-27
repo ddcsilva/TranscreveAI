@@ -1,7 +1,9 @@
 """Protocol LLMProvider — interface comum para providers de linguagem local."""
+
 from __future__ import annotations
 
-from typing import AsyncIterator, Protocol, runtime_checkable
+from collections.abc import AsyncIterator
+from typing import Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -15,9 +17,7 @@ class LLMProvider(Protocol):
         """Envia um prompt e retorna a resposta completa."""
         ...
 
-    async def chat_stream(
-        self, prompt: str, *, model: str | None = None
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, prompt: str, *, model: str | None = None) -> AsyncIterator[str]:
         """Envia um prompt e faz yield de tokens conforme chegam."""
         ...
 

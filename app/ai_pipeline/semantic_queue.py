@@ -1,4 +1,5 @@
 """Fila de jobs semânticos (sumarização, extração de tópicos/highlights)."""
+
 from __future__ import annotations
 
 import threading

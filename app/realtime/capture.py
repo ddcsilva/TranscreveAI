@@ -1,4 +1,5 @@
 """Captura de audio: microfone via sounddevice, loopback via soundcard (opcional)."""
+
 from __future__ import annotations
 
 import threading
@@ -27,10 +28,13 @@ class AudioDevice:
 def list_microphones() -> list[AudioDevice]:
     try:
         import sounddevice as sd  # type: ignore
-    except ImportError:
+
+        inputs = sd.query_devices()
+    except (ImportError, OSError, RuntimeError) as exc:
+        log.warning("microphone_enumeration_failed", error=str(exc))
         return []
     devices = []
-    for i, d in enumerate(sd.query_devices()):
+    for i, d in enumerate(inputs):
         if d.get("max_input_channels", 0) > 0:
             devices.append(AudioDevice(index=i, name=str(d["name"]), kind="mic"))
     return devices
@@ -40,7 +44,7 @@ def list_loopback_devices() -> list[AudioDevice]:
     """Loopback requer ``soundcard`` (extra ``loopback``)."""
     try:
         import soundcard as sc  # type: ignore
-    except ImportError:
+    except (ImportError, OSError, RuntimeError):
         return []
     devices = []
     try:

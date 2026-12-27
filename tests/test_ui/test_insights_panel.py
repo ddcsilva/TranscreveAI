@@ -1,4 +1,5 @@
 """Testes para InsightsPanel (sem dependência de pytest-qt)."""
+
 from __future__ import annotations
 
 import sys
@@ -11,9 +12,9 @@ from PySide6.QtWidgets import QApplication
 from app.core.events import InsightProgressEvent, InsightsReadyEvent
 from app.ui.widgets.insights_panel import InsightsPanel
 
-_STATE_IDLE       = InsightsPanel._STATE_IDLE
+_STATE_IDLE = InsightsPanel._STATE_IDLE
 _STATE_PROCESSING = InsightsPanel._STATE_PROCESSING
-_STATE_READY      = InsightsPanel._STATE_READY
+_STATE_READY = InsightsPanel._STATE_READY
 
 
 @pytest.fixture(scope="session")
@@ -33,6 +34,7 @@ def panel(qapp) -> InsightsPanel:
 
 # ── Estado inicial ────────────────────────────────────────────────────────────
 
+
 def test_initial_state_is_idle(panel: InsightsPanel) -> None:
     assert panel._stack.currentIndex() == _STATE_IDLE
 
@@ -42,6 +44,7 @@ def test_initial_generate_button_disabled(panel: InsightsPanel) -> None:
 
 
 # ── clear() ───────────────────────────────────────────────────────────────────
+
 
 def test_clear_resets_to_idle(panel: InsightsPanel) -> None:
     panel._session_id = "s1"
@@ -59,6 +62,7 @@ def test_clear_disables_generate_button(panel: InsightsPanel) -> None:
 
 
 # ── apply_progress() ─────────────────────────────────────────────────────────
+
 
 def test_apply_progress_switches_to_processing(panel: InsightsPanel) -> None:
     panel._session_id = "sess-42"
@@ -100,6 +104,7 @@ def test_apply_progress_ignored_for_other_session(panel: InsightsPanel) -> None:
 
 # ── apply_error() ─────────────────────────────────────────────────────────────
 
+
 def test_apply_error_returns_to_idle(panel: InsightsPanel) -> None:
     panel._session_id = "sess-err"
     panel._stack.setCurrentIndex(_STATE_PROCESSING)
@@ -123,6 +128,7 @@ def test_apply_error_ignored_for_other_session(panel: InsightsPanel) -> None:
 
 # ── apply_ready() ─────────────────────────────────────────────────────────────
 
+
 def test_apply_ready_ignored_for_other_session(panel: InsightsPanel) -> None:
     panel._session_id = "sess-A"
     panel._stack.setCurrentIndex(_STATE_PROCESSING)
@@ -132,6 +138,7 @@ def test_apply_ready_ignored_for_other_session(panel: InsightsPanel) -> None:
 
 
 # ── generate_requested signal ─────────────────────────────────────────────────
+
 
 def test_gerar_button_emits_signal(panel: InsightsPanel, qapp) -> None:
     received: list[tuple[str, str]] = []
@@ -156,6 +163,7 @@ def test_gerar_button_no_session_does_nothing(panel: InsightsPanel) -> None:
 
 # ── load_session com DB vazio (sem mock — usa get_connection()) ───────────────
 
+
 def test_load_session_no_db_goes_idle(panel: InsightsPanel, tmp_path) -> None:
     """Quando não há insights no DB, o painel deve ficar idle com botão habilitado.
 
@@ -168,7 +176,9 @@ def test_load_session_no_db_goes_idle(panel: InsightsPanel, tmp_path) -> None:
     os.environ["TRANSCREVEAI_DATABASE_PATH"] = str(tmp_path / "test.sqlite3")
     try:
         from importlib import reload
+
         import app.core.config as cfg_mod
+
         reload(cfg_mod)
         panel.load_session("sess-novo", "batch")
         # Simula a resposta assíncrona do SemanticWorker (DB vazio → False)
@@ -182,33 +192,68 @@ def test_load_session_no_db_goes_idle(panel: InsightsPanel, tmp_path) -> None:
 
 # ── _fmt_seconds helper ───────────────────────────────────────────────────────
 
+
 def test_fmt_seconds_zero(qapp) -> None:
     from app.ui.widgets.insights_panel import _fmt_seconds
+
     assert _fmt_seconds(0.0) == "0:00"
 
 
 def test_fmt_seconds_one_minute(qapp) -> None:
     from app.ui.widgets.insights_panel import _fmt_seconds
+
     assert _fmt_seconds(60.0) == "1:00"
 
 
 def test_fmt_seconds_complex(qapp) -> None:
     from app.ui.widgets.insights_panel import _fmt_seconds
+
     assert _fmt_seconds(125.9) == "2:05"
 
 
 # ── _relevance_color helper ───────────────────────────────────────────────────
 
+
 def test_relevance_color_high(qapp) -> None:
     from app.ui.widgets.insights_panel import _relevance_color
+
     assert _relevance_color(0.9).startswith("#2e")
 
 
 def test_relevance_color_mid(qapp) -> None:
     from app.ui.widgets.insights_panel import _relevance_color
+
     assert _relevance_color(0.6).startswith("#f5")
 
 
 def test_relevance_color_low(qapp) -> None:
     from app.ui.widgets.insights_panel import _relevance_color
+
     assert _relevance_color(0.3).startswith("#54")
+
+
+def test_main_window_offline_startup(qapp, monkeypatch, tmp_path):
+    from PySide6.QtCore import QEventLoop, QTimer
+
+    from app.core import config
+    from app.ui.main_window import MainWindow
+
+    settings = config.Settings(_env_file=None, data_dir=tmp_path, model="turbo")
+    settings.ensure_dirs()
+    monkeypatch.setattr(config, "_settings", settings)
+    monkeypatch.chdir(tmp_path)
+    window = MainWindow()
+    window.show()
+    try:
+        assert window.abas.count() == 4
+        assert window._construir_params().model == "turbo"
+        assert "QMainWindow" in window.styleSheet()
+        window.cfg_llm_modelo.setCurrentIndex(0)
+        assert "TRANSCREVEAI_LLM_PROVIDER" in (tmp_path / ".env").read_text()
+    finally:
+        window.close()
+        loop = QEventLoop()
+        QTimer.singleShot(400, loop.quit)
+        loop.exec()
+    assert not window.thread.isRunning()
+    assert not window._session_history._thread.isRunning()

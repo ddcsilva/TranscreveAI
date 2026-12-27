@@ -1,4 +1,5 @@
 """Testes para TopicExtractor e o parser JSON subjacente."""
+
 from __future__ import annotations
 
 import json
@@ -7,10 +8,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.semantic._json_parser import parse_json_array
-from app.semantic.topic_extractor import Topic, TopicExtractor
-
+from app.semantic.topic_extractor import TopicExtractor
 
 # ── parse_json_array ──────────────────────────────────────────────────────────
+
 
 def test_parse_json_array_direct() -> None:
     data = [{"topic": "foo", "relevance": 0.9}]
@@ -52,6 +53,7 @@ def test_parse_json_array_filters_non_dicts() -> None:
 
 # ── TopicExtractor ────────────────────────────────────────────────────────────
 
+
 def _make_llm(response: str) -> MagicMock:
     llm = MagicMock()
     llm.chat = AsyncMock(return_value=response)
@@ -60,10 +62,12 @@ def _make_llm(response: str) -> MagicMock:
 
 @pytest.mark.asyncio
 async def test_extract_topics_from_valid_json() -> None:
-    raw = json.dumps([
-        {"topic": "Infraestrutura AWS", "relevance": 0.95},
-        {"topic": "Custos de cloud", "relevance": 0.80},
-    ])
+    raw = json.dumps(
+        [
+            {"topic": "Infraestrutura AWS", "relevance": 0.95},
+            {"topic": "Custos de cloud", "relevance": 0.80},
+        ]
+    )
     llm = _make_llm(raw)
     extractor = TopicExtractor(llm)
     topics = await extractor.extract("sess-1", "Resumo sobre AWS e custos.")
@@ -94,10 +98,12 @@ async def test_extract_topics_malformed_returns_empty() -> None:
 
 @pytest.mark.asyncio
 async def test_extract_topics_clamps_relevance() -> None:
-    raw = json.dumps([
-        {"topic": "Tópico A", "relevance": 1.5},   # acima do limite
-        {"topic": "Tópico B", "relevance": -0.2},  # abaixo do limite
-    ])
+    raw = json.dumps(
+        [
+            {"topic": "Tópico A", "relevance": 1.5},  # acima do limite
+            {"topic": "Tópico B", "relevance": -0.2},  # abaixo do limite
+        ]
+    )
     llm = _make_llm(raw)
     extractor = TopicExtractor(llm)
     topics = await extractor.extract("sess-4", "Resumo.")
@@ -107,11 +113,13 @@ async def test_extract_topics_clamps_relevance() -> None:
 
 @pytest.mark.asyncio
 async def test_extract_topics_sorted_by_relevance_desc() -> None:
-    raw = json.dumps([
-        {"topic": "Menor", "relevance": 0.3},
-        {"topic": "Maior", "relevance": 0.9},
-        {"topic": "Médio", "relevance": 0.6},
-    ])
+    raw = json.dumps(
+        [
+            {"topic": "Menor", "relevance": 0.3},
+            {"topic": "Maior", "relevance": 0.9},
+            {"topic": "Médio", "relevance": 0.6},
+        ]
+    )
     llm = _make_llm(raw)
     extractor = TopicExtractor(llm)
     topics = await extractor.extract("sess-5", "Resumo.")
@@ -122,10 +130,9 @@ async def test_extract_topics_sorted_by_relevance_desc() -> None:
 
 @pytest.mark.asyncio
 async def test_extract_topics_max_10() -> None:
-    raw = json.dumps([
-        {"topic": f"Tópico {i}", "relevance": round(1.0 - i * 0.05, 2)}
-        for i in range(15)
-    ])
+    raw = json.dumps(
+        [{"topic": f"Tópico {i}", "relevance": round(1.0 - i * 0.05, 2)} for i in range(15)]
+    )
     llm = _make_llm(raw)
     extractor = TopicExtractor(llm)
     topics = await extractor.extract("sess-6", "Resumo com muitos tópicos.")

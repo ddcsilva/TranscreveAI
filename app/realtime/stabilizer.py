@@ -4,6 +4,7 @@ Recebe eventos de providers (partial/final) e emite `SegmentEvent` para a UI evi
 duplicacao. Cada `index` no provider mapeia para um `index` global crescente,
 permitindo que o mesmo segmento seja revisado in-place via `revision`.
 """
+
 from __future__ import annotations
 
 import threading

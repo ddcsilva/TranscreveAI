@@ -2,6 +2,7 @@
 
 Util para refinamento pos-sessao (audio gravado completo). Nao oferece streaming.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -35,7 +36,9 @@ class GroqBatchProvider(BatchProvider):
         api_key: str | None,
         model: str = "whisper-large-v3-turbo",
         client_factory: Any | None = None,
+        allow_cloud: bool = False,
     ) -> None:
+        self._allow_cloud = allow_cloud
         self._api_key = api_key
         self._model = model
         self._client_factory = client_factory
@@ -44,15 +47,13 @@ class GroqBatchProvider(BatchProvider):
         if self._client_factory is not None:
             return self._client_factory()
         if not self._api_key:
-            raise ProviderError(
-                "GROQ_API_KEY ausente. Configure no .env (GROQ_API_KEY=...)."
-            )
+            raise ProviderError("GROQ_API_KEY ausente. Configure no .env (GROQ_API_KEY=...).")
+        if not self._allow_cloud:
+            raise ProviderError("O envio de áudio ao Groq requer allow_cloud=True.")
         try:
             from groq import Groq
         except ImportError as e:
-            raise ProviderError(
-                "Pacote groq nao instalado. Rode: pip install -e \".[cloud]\""
-            ) from e
+            raise ProviderError('Pacote groq nao instalado. Rode: pip install -e ".[cloud]"') from e
         return Groq(api_key=self._api_key)
 
     def transcribe_file(
@@ -74,9 +75,10 @@ class GroqBatchProvider(BatchProvider):
         segments = getattr(resp, "segments", None) or []
         events: list[TranscriptEvent] = []
         for i, seg in enumerate(segments):
-            start = float(getattr(seg, "start", None) or seg.get("start", 0.0))
-            end = float(getattr(seg, "end", None) or seg.get("end", 0.0))
-            text = str(getattr(seg, "text", None) or seg.get("text", "")).strip()
+            fields = seg if isinstance(seg, dict) else seg.model_dump()
+            start = float(fields.get("start") or 0.0)
+            end = float(fields.get("end") or 0.0)
+            text = str(fields.get("text") or "").strip()
             if not text:
                 continue
             events.append(

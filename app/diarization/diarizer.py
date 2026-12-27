@@ -1,4 +1,5 @@
-"""Diarizacao opcional via WhisperX/pyannote. Failsafe: ausencia de deps nao quebra."""
+"""Diarizacao opcional via pyannote.audio. Failsafe: ausencia de deps nao quebra."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,8 +18,7 @@ class DiarizationUnavailableError(RuntimeError):
 class Diarizer:
     """Aplica diarizacao em cima de segmentos transcritos.
 
-    Implementacao minima: tenta usar ``whisperx`` se instalado. Caso contrario,
-    lanca ``DiarizationUnavailableError`` com mensagem acionavel.
+    Usa o modelo local Community-1 e atribui o falante com maior sobreposição.
     """
 
     def apply(
@@ -29,29 +29,38 @@ class Diarizer:
         if not token:
             raise DiarizationUnavailableError(
                 "Token Hugging Face nao configurado. Defina HUGGINGFACE_TOKEN em .env "
-                "e aceite os termos do modelo pyannote/speaker-diarization-3.1."
+                "e aceite os termos do modelo pyannote/speaker-diarization-community-1."
             )
 
         try:
-            import whisperx  # type: ignore
+            import torch
+            from pyannote.audio import Pipeline
         except ImportError as e:
             raise DiarizationUnavailableError(
-                "WhisperX nao instalado. Rode: pip install -e \".[whisperx,diarization]\""
+                'Instale a diarização com pip install -e ".[diarization]"'
             ) from e
 
-        log.info("diarization_start", audio=str(audio_path))
-        device = settings.device if settings.device != "auto" else "cpu"
         try:
-            diarize_model = whisperx.DiarizationPipeline(use_auth_token=token, device=device)
-            diarize_segments = diarize_model(str(audio_path))
-        except Exception as e:  # noqa: BLE001
-            raise DiarizationUnavailableError(f"Falha ao executar diarizacao: {e}") from e
+            model = Pipeline.from_pretrained(
+                "pyannote/speaker-diarization-community-1", token=token
+            )
+            if settings.device != "cpu" and torch.cuda.is_available():
+                model.to(torch.device("cuda"))
+            output = model(str(audio_path))
+            turns = [
+                (turn.start, turn.end, speaker)
+                for turn, _, speaker in output.speaker_diarization.itertracks(yield_label=True)
+            ]
+        except Exception as e:
+            raise DiarizationUnavailableError(
+                "Falha na diarização. Verifique o acesso ao modelo e o dispositivo."
+            ) from e
 
         # Mapeia speaker por sobreposicao temporal simples.
         speakers: set[str] = set()
         updated: list[Segment] = []
         for seg in segments:
-            spk = _assign_speaker(seg.start, seg.end, diarize_segments)
+            spk = _assign_speaker(seg.start, seg.end, turns)
             if spk:
                 speakers.add(spk)
             updated.append(seg.model_copy(update={"speaker": spk}))
@@ -60,18 +69,11 @@ class Diarizer:
         return updated, sorted(speakers)
 
 
-def _assign_speaker(start: float, end: float, diarize_segments) -> str | None:  # type: ignore[no-untyped-def]
-    """Retorna o speaker com maior sobreposicao no intervalo [start, end]."""
-    best_speaker = None
-    best_overlap = 0.0
-    try:
-        for _, row in diarize_segments.iterrows():
-            ds = float(row.get("start", 0.0))
-            de = float(row.get("end", 0.0))
-            ov = max(0.0, min(end, de) - max(start, ds))
-            if ov > best_overlap:
-                best_overlap = ov
-                best_speaker = str(row.get("speaker"))
-    except Exception:  # noqa: BLE001
-        return None
-    return best_speaker
+def _assign_speaker(start: float, end: float, turns: list[tuple[float, float, str]]) -> str | None:
+    """Seleciona o falante com maior tempo de fala no segmento."""
+    durations: dict[str, float] = {}
+    for left, right, speaker in turns:
+        overlap = min(end, right) - max(start, left)
+        if overlap > 0:
+            durations[speaker] = durations.get(speaker, 0.0) + overlap
+    return max(durations, key=durations.__getitem__, default=None)

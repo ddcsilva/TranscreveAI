@@ -1,58 +1,53 @@
-"""Verifica ambiente: Python, FFmpeg, CUDA, dependencias chave."""
-from __future__ import annotations
+"""Diagnóstico da instalação sem baixar modelos ou exibir credenciais."""
 
 import importlib
 import platform
+import shutil
+import sqlite3
 import sys
-
-
-def _check(mod: str) -> str:
-    try:
-        m = importlib.import_module(mod)
-        v = getattr(m, "__version__", "?")
-        return f"OK   {mod} {v}"
-    except Exception as e:  # noqa: BLE001
-        return f"FAIL {mod}: {e}"
+from importlib.metadata import PackageNotFoundError, version
 
 
 def main() -> int:
-    print(f"Python: {sys.version}")
-    print(f"Platform: {platform.platform()}")
-    print()
-    for mod in (
-        "PySide6",
-        "pydantic",
+    print(f"Python {platform.python_version()} · {platform.system()} {platform.machine()}")
+    ok = (3, 11) <= sys.version_info[:2] < (3, 13)
+    for name in (
+        "PySide6.QtWidgets",
         "pydantic_settings",
         "structlog",
         "numpy",
-        "soundfile",
         "sounddevice",
         "faster_whisper",
         "ctranslate2",
-        "torch",
-        "whisperx",
-        "soundcard",
+        "av",
+        "httpx",
     ):
-        print(_check(mod))
-
-    print()
-    # CUDA via torch
+        try:
+            module = importlib.import_module(name)
+            print(f"OK    {name} {getattr(module, '__version__', '')}")
+        except (ImportError, RuntimeError, OSError) as exc:
+            ok = False
+            print(f"ERRO  {name} · {exc}")
+    for tool in ("ffmpeg", "ffprobe"):
+        path = shutil.which(tool)
+        ok = ok and bool(path)
+        print(f"{tool} · {path or 'não encontrado no PATH'}")
+    conn = sqlite3.connect(":memory:")
     try:
-        import torch  # type: ignore
-
-        print(f"torch.cuda.is_available: {torch.cuda.is_available()}")
-        if torch.cuda.is_available():
-            print(f"torch.cuda.device_count: {torch.cuda.device_count()}")
-            print(f"torch.cuda.get_device_name(0): {torch.cuda.get_device_name(0)}")
-    except Exception as e:  # noqa: BLE001
-        print(f"torch indisponivel: {e}")
-
-    # FFmpeg
-    import shutil
-
-    print(f"ffmpeg: {shutil.which('ffmpeg')}")
-    print(f"ffprobe: {shutil.which('ffprobe')}")
-    return 0
+        conn.execute("CREATE VIRTUAL TABLE demo USING fts5(text)")
+        print("OK    SQLite FTS5")
+    except sqlite3.Error as exc:
+        ok = False
+        print(f"ERRO  SQLite FTS5 · {exc}")
+    finally:
+        conn.close()
+    print("\nRecursos opcionais")
+    for package in ("torch", "pyannote.audio", "soundcard", "google-genai", "deepgram-sdk", "groq"):
+        try:
+            print(f"{package} {version(package)}")
+        except PackageNotFoundError:
+            print(f"{package} · ausente")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

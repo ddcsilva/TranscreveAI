@@ -1,8 +1,9 @@
 """Repositorios CRUD para midia, jobs, segmentos e exports."""
+
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.core.events import JobStatus
@@ -12,6 +13,11 @@ from app.transcription.schemas import MediaInfo, TranscriptionParams, Transcript
 class MediaRepository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
+
+    def ensure_path(self, path: str) -> int:
+        """Registra o arquivo antes do processamento sem apagar metadados anteriores."""
+        self.conn.execute("INSERT OR IGNORE INTO media_files(path) VALUES (?)", (path,))
+        return self.conn.execute("SELECT id FROM media_files WHERE path = ?", (path,)).fetchone()[0]
 
     def upsert(self, media: MediaInfo) -> int:
         cur = self.conn.execute("SELECT id FROM media_files WHERE path = ?", (media.path,))
@@ -72,10 +78,8 @@ class JobRepository:
             ),
         )
 
-    def set_status(
-        self, job_id: str, status: JobStatus, error: str | None = None
-    ) -> None:
-        now = datetime.now(timezone.utc).isoformat()
+    def set_status(self, job_id: str, status: JobStatus, error: str | None = None) -> None:
+        now = datetime.now(UTC).isoformat()
         if status == JobStatus.RUNNING:
             self.conn.execute(
                 "UPDATE transcription_jobs SET status = ?, started_at = ? WHERE id = ?",
@@ -113,6 +117,14 @@ class SegmentRepository:
         try:
             self.conn.execute("DELETE FROM segments WHERE job_id = ?", (job_id,))
             self.conn.execute("DELETE FROM speakers WHERE job_id = ?", (job_id,))
+            self.conn.execute(
+                "INSERT OR REPLACE INTO result_metadata(job_id, payload) VALUES (?, ?)",
+                (job_id, result.model_dump_json(exclude={"segments"})),
+            )
+            self.conn.execute(
+                "UPDATE transcription_jobs SET language = COALESCE(?, language) WHERE id = ?",
+                (result.language, job_id),
+            )
             for seg in result.segments:
                 cur = self.conn.execute(
                     """INSERT INTO segments

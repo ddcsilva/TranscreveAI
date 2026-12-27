@@ -1,4 +1,5 @@
 """Fila de jobs em memoria com cancelamento por token."""
+
 from __future__ import annotations
 
 import threading
@@ -46,6 +47,10 @@ class JobQueue:
             params=params,
         )
         with self._not_empty:
+            if self._closed:
+                raise RuntimeError("Fila encerrada")
+            if job.id in self._index:
+                raise ValueError("Identificador de job repetido")
             self._items.append(job)
             self._index[job.id] = job
             self._not_empty.notify()
@@ -53,8 +58,7 @@ class JobQueue:
 
     def pop(self, timeout: float | None = None) -> Job | None:
         with self._not_empty:
-            if not self._items:
-                self._not_empty.wait(timeout=timeout)
+            self._not_empty.wait_for(lambda: self._closed or self._items, timeout)
             if not self._items:
                 return None
             return self._items.popleft()
@@ -70,7 +74,7 @@ class JobQueue:
     def cancel(self, job_id: str) -> bool:
         with self._lock:
             job = self._index.get(job_id)
-            if job is None:
+            if job is None or job.status not in (JobStatus.PENDING, JobStatus.RUNNING):
                 return False
             job.cancel()
             return True
@@ -78,5 +82,4 @@ class JobQueue:
     def close(self) -> None:
         with self._not_empty:
             self._closed = True
-            self._not_empty.notify_all()  # desbloqueia qualquer pop() em espera
             self._not_empty.notify_all()

@@ -1,4 +1,5 @@
 """Template de prompt para o resumo executivo final estruturado."""
+
 from __future__ import annotations
 
 
@@ -25,8 +26,7 @@ def build_final_prompt(
         minutes = int(total_duration_sec) // 60
         seconds = int(total_duration_sec) % 60
         duration_context = (
-            f" de uma transcrição de áudio com duração total de "
-            f"{minutes}m{seconds:02d}s"
+            f" de uma transcrição de áudio com duração total de {minutes}m{seconds:02d}s"
         )
 
     content = "\n\n".join(s.strip() for s in summaries)

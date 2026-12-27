@@ -54,7 +54,7 @@ def test_export_json(sample_result, tmp_path: Path) -> None:
 def test_export_markdown(sample_result, tmp_path: Path) -> None:
     out = export(sample_result, "md", tmp_path / "out.md")
     content = out.read_text(encoding="utf-8")
-    assert "# Transcricao" in content
+    assert "# Transcrição" in content
     assert "**SPEAKER_00**" in content
 
 
@@ -64,3 +64,20 @@ def test_export_all(sample_result, tmp_path: Path) -> None:
     for p in outputs.values():
         assert p.exists()
         assert p.stat().st_size > 0
+
+
+def test_caption_boundaries_and_escaping(sample_result, tmp_path):
+    assert format_timestamp_srt(3599.9997) == "01:00:00,000"
+    assert format_timestamp_vtt(360000) == "100:00:00.000"
+    sample_result.segments[0].text = "São Paulo\n\n<teste> & ação"
+    out = export(sample_result, "vtt", tmp_path / "áudio.v2")
+    assert out.name == "áudio.v2.vtt"
+    assert "São Paulo  &lt;teste&gt; &amp; ação" in out.read_text(encoding="utf-8")
+
+
+def test_unknown_format_does_not_write(sample_result, tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError):
+        export(sample_result, "../x", tmp_path / "nome")
+    assert not list(tmp_path.iterdir())

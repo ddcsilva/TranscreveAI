@@ -1,7 +1,8 @@
 """Schema SQLite versionado e idempotente."""
+
 from __future__ import annotations
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
@@ -39,6 +40,12 @@ CREATE TABLE IF NOT EXISTS transcription_jobs (
 );
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON transcription_jobs(status);
 CREATE INDEX IF NOT EXISTS idx_jobs_created ON transcription_jobs(created_at);
+
+-- Metadados do resultado sem duplicar o texto dos segmentos e palavras.
+CREATE TABLE IF NOT EXISTS result_metadata (
+    job_id TEXT PRIMARY KEY REFERENCES transcription_jobs(id) ON DELETE CASCADE,
+    payload TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS segments (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.core.runtime import resolve_compute_type, resolve_device, RuntimeInfo
+from app.core.runtime import RuntimeInfo, resolve_compute_type, resolve_device
 
 
 def _runtime(cuda: bool = False) -> RuntimeInfo:

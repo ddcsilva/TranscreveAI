@@ -39,3 +39,19 @@ def test_manager_ultra_realtime_without_key_fails_at_start():
     # Construir e permitido; start exige a chave.
     with pytest.raises(ProviderError):
         prov.start()
+
+
+def test_profile_overrides_batch_model_and_respects_cpu():
+    from app.transcription.schemas import TranscriptionParams
+
+    manager = ProviderManager(_settings())
+    provider, cfg = manager.build_realtime(
+        "economy",
+        "demo",
+        lambda _: None,
+        params_override=TranscriptionParams(model="large-v3", device="cpu", language="pt"),
+    )
+    assert provider.params.model == cfg.model == "small"
+    assert provider.params.language == "pt"
+    assert provider.params.device == "cpu"
+    assert provider.params.compute_type == "int8"

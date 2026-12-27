@@ -1,4 +1,5 @@
 """Semantic Chunker: divide TranscriptionResult em SemanticChunks com timestamps."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -101,7 +102,7 @@ class SemanticChunker:
 
         seg_tokens = [_estimate_tokens(s.text) for s in segments]
         chunks: list[SemanticChunk] = []
-        i = 0      # índice do primeiro segmento do chunk atual
+        i = 0  # índice do primeiro segmento do chunk atual
         chunk_idx = 0
 
         while i < len(segments):

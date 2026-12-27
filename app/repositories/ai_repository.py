@@ -1,9 +1,10 @@
 """Repositório CRUD para dados da camada AI (summaries, topics, highlights)."""
+
 from __future__ import annotations
 
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from app.ai_pipeline.pipeline import SummarizationResult
@@ -21,6 +22,21 @@ class AIRepository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self.conn = conn
 
+    def save_insights(
+        self, result: SummarizationResult, topics: list[Topic], highlights: list[Highlight]
+    ) -> None:
+        """Substitui o conjunto completo sem recriar dados de uma sessão já excluída."""
+        table = "transcription_jobs" if result.source_type == "batch" else "realtime_sessions"
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            if not self.conn.execute(
+                f"SELECT 1 FROM {table} WHERE id = ?", (result.session_id,)
+            ).fetchone():
+                raise ValueError("A sessão foi excluída.")
+            self.save_summaries(result)
+            self.save_topics(result.session_id, result.source_type, topics)
+            self.save_highlights(result.session_id, result.source_type, highlights)
+
     # ── Summaries ─────────────────────────────────────────────────────────────
 
     def save_summaries(self, result: SummarizationResult) -> None:
@@ -29,7 +45,7 @@ class AIRepository:
         Substitui registros anteriores da mesma sessão/source_type (idempotente).
         Usa ``executemany`` para inserir todos os chunks em uma única transação.
         """
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         chunk_rows = [
             (
                 uuid.uuid4().hex,
@@ -42,7 +58,7 @@ class AIRepository:
             )
             for cs in result.chunk_summaries
         ]
-        self.conn.execute("BEGIN")
+        self.conn.execute("SAVEPOINT ai_write")
         try:
             self.conn.execute(
                 "DELETE FROM ai_summaries WHERE session_id = ? AND source_type = ?",
@@ -68,9 +84,10 @@ class AIRepository:
                     now,
                 ),
             )
-            self.conn.execute("COMMIT")
+            self.conn.execute("RELEASE ai_write")
         except Exception:
-            self.conn.execute("ROLLBACK")
+            self.conn.execute("ROLLBACK TO ai_write")
+            self.conn.execute("RELEASE ai_write")
             raise
 
     def get_final_summary(self, session_id: str) -> str | None:
@@ -111,12 +128,11 @@ class AIRepository:
         topics: list[Topic],
     ) -> None:
         """Persiste tópicos. Substitui registros anteriores (idempotente)."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         rows = [
-            (uuid.uuid4().hex, session_id, source_type, t.topic, t.relevance, now)
-            for t in topics
+            (uuid.uuid4().hex, session_id, source_type, t.topic, t.relevance, now) for t in topics
         ]
-        self.conn.execute("BEGIN")
+        self.conn.execute("SAVEPOINT ai_write")
         try:
             self.conn.execute(
                 "DELETE FROM ai_topics WHERE session_id = ? AND source_type = ?",
@@ -128,9 +144,10 @@ class AIRepository:
                        VALUES (?, ?, ?, ?, ?, ?)""",
                     rows,
                 )
-            self.conn.execute("COMMIT")
+            self.conn.execute("RELEASE ai_write")
         except Exception:
-            self.conn.execute("ROLLBACK")
+            self.conn.execute("ROLLBACK TO ai_write")
+            self.conn.execute("RELEASE ai_write")
             raise
 
     def get_topics(self, session_id: str) -> list[sqlite3.Row]:
@@ -150,7 +167,7 @@ class AIRepository:
         highlights: list[Highlight],
     ) -> None:
         """Persiste highlights. Substitui registros anteriores (idempotente)."""
-        now = datetime.now(timezone.utc).isoformat()
+        now = datetime.now(UTC).isoformat()
         rows = [
             (
                 uuid.uuid4().hex,
@@ -164,7 +181,7 @@ class AIRepository:
             )
             for h in highlights
         ]
-        self.conn.execute("BEGIN")
+        self.conn.execute("SAVEPOINT ai_write")
         try:
             self.conn.execute(
                 "DELETE FROM ai_highlights WHERE session_id = ? AND source_type = ?",
@@ -178,9 +195,10 @@ class AIRepository:
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                     rows,
                 )
-            self.conn.execute("COMMIT")
+            self.conn.execute("RELEASE ai_write")
         except Exception:
-            self.conn.execute("ROLLBACK")
+            self.conn.execute("ROLLBACK TO ai_write")
+            self.conn.execute("RELEASE ai_write")
             raise
 
     def get_highlights(self, session_id: str) -> list[sqlite3.Row]:
@@ -200,20 +218,19 @@ class AIRepository:
             "SELECT 1 FROM ai_topics    WHERE session_id = ? LIMIT 1",
             "SELECT 1 FROM ai_highlights WHERE session_id = ? LIMIT 1",
         )
-        return all(
-            self.conn.execute(q, (session_id,)).fetchone() is not None for q in checks
-        )
+        return all(self.conn.execute(q, (session_id,)).fetchone() is not None for q in checks)
 
     def delete_insights(self, session_id: str) -> None:
         """Remove todos os insights de uma sessão (útil para reprocessamento)."""
-        self.conn.execute("BEGIN")
+        self.conn.execute("SAVEPOINT ai_write")
         try:
             for table in ("ai_summaries", "ai_topics", "ai_highlights"):
                 self.conn.execute(
                     f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608
                     (session_id,),
                 )
-            self.conn.execute("COMMIT")
+            self.conn.execute("RELEASE ai_write")
         except Exception:
-            self.conn.execute("ROLLBACK")
+            self.conn.execute("ROLLBACK TO ai_write")
+            self.conn.execute("RELEASE ai_write")
             raise

@@ -5,6 +5,7 @@ Estrategia: acumula audio em buffer, emite chunk quando atinge `chunk_seconds`
 Silencio e detectado pelo VAD do faster-whisper (`vad_filter=True` em params).
 Cada chunk transcrito vira um `index` distinto emitido como `is_final=True`.
 """
+
 from __future__ import annotations
 
 import queue
@@ -53,7 +54,9 @@ class LocalRealtimeProvider(RealtimeProvider):
         self.params = params
         self.chunk_samples = int(chunk_seconds * SAMPLE_RATE)
         self.overlap_samples = int(overlap_seconds * SAMPLE_RATE)
-        self._engine_factory = engine_factory or (lambda p: TranscriptionEngine(p))
+        if not 0 <= self.overlap_samples < self.chunk_samples:
+            raise ValueError("A sobreposição deve ser menor que a janela de áudio.")
+        self._engine_factory = engine_factory or TranscriptionEngine
         self._engine: Any | None = None
         self._buffer = np.zeros(0, dtype=np.float32)
         self._buffer_offset = 0.0  # tempo (s) onde o buffer atual comeca
@@ -84,7 +87,12 @@ class LocalRealtimeProvider(RealtimeProvider):
                 self._queue.put((idx, start_t, chunk.copy()))
 
     def stop(self) -> None:
-        self._queue.put(None)
+        with self._lock:
+            # Evita descartar a última frase ou repetir o trecho já processado.
+            previous = self.overlap_samples if self._chunk_index else 0
+            if len(self._buffer) > previous:
+                self._queue.put((self._chunk_index, self._buffer_offset, self._buffer))
+            self._queue.put(None)
         if self._worker is not None:
             self._worker.join(timeout=5)
             self._worker = None

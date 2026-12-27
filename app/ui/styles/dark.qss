@@ -84,9 +84,9 @@ QPushButton {
     border-radius: 6px;
     font-weight: 500;
 }
-QPushButton:hover  { background: #45475a; border-color: #585b70; }
+QPushButton:hover  { background: #45475a; border-color: #9ba6c2; }
 QPushButton:pressed { background: #1e1e2e; }
-QPushButton:disabled { background: #1e1e2e; color: #585b70; border-color: #313244; }
+QPushButton:disabled { background: #1e1e2e; color: #9ba6c2; border-color: #313244; }
 QPushButton#primary {
     background: #89b4fa;
     color: #1e1e2e;
@@ -118,7 +118,7 @@ QComboBox {
     padding: 5px 10px;
     min-height: 28px;
 }
-QComboBox:hover { border-color: #585b70; }
+QComboBox:hover { border-color: #9ba6c2; }
 QComboBox:focus { border-color: #89b4fa; }
 QComboBox::drop-down {
     border: none;
@@ -167,9 +167,10 @@ QCheckBox::indicator:hover { border-color: #89b4fa; }
 QProgressBar {
     border: 1px solid #313244;
     border-radius: 4px;
-    background: #181825;
+    background: #858ca7;
     text-align: center;
-    color: #cdd6f4;
+    color: #13192e;
+    font-weight: bold;
     min-height: 18px;
 }
 QProgressBar::chunk {
@@ -181,7 +182,7 @@ QProgressBar::chunk {
 }
 
 /* ─ Tabela ───────────────────────────────────────────────────── */
-QTableWidget {
+QTableView {
     background: #181825;
     color: #cdd6f4;
     gridline-color: #313244;
@@ -190,8 +191,8 @@ QTableWidget {
     selection-background-color: #313244;
     alternate-background-color: #1a1a2e;
 }
-QTableWidget::item { padding: 4px 8px; border: none; }
-QTableWidget::item:selected {
+QTableView::item { padding: 4px 8px; border: none; }
+QTableView::item:selected {
     background: #313244;
     color: #cdd6f4;
 }
@@ -251,7 +252,7 @@ QScrollArea > QWidget > QWidget { background: transparent; }
 
 /* ─ Labels especiais ─────────────────────────────────────────── */
 QLabel#dragHint {
-    color: #585b70;
+    color: #9ba6c2;
     font-size: 12px;
     padding: 4px;
     border: 1px dashed #313244;

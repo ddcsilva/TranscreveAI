@@ -1,4 +1,5 @@
 """Serviço unificado de consulta a sessões (batch + realtime) com busca FTS5."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -14,6 +15,7 @@ from app.transcription.schemas import (
     Segment,
     TranscriptionParams,
     TranscriptionResult,
+    Word,
 )
 
 log = get_logger(__name__)
@@ -21,10 +23,11 @@ log = get_logger(__name__)
 
 # ── Modelos de domínio ────────────────────────────────────────────────────────
 
+
 class SessionRow(BaseModel):
-    source_type: str        # 'batch' | 'realtime'
+    source_type: str  # 'batch' | 'realtime'
     source_id: str
-    title: str              # caminho de mídia (batch) ou perfil (realtime)
+    title: str  # caminho de mídia (batch) ou perfil (realtime)
     provider: str | None
     language: str | None
     duration_sec: float | None
@@ -48,6 +51,7 @@ class SessionDetail(BaseModel):
 
 # ── Helpers SQL ───────────────────────────────────────────────────────────────
 
+
 def _fts_term(search: str) -> str:
     """Sanitiza termo de busca para FTS5 MATCH (phrase search segura)."""
     clean = search.replace('"', "").strip()
@@ -62,7 +66,7 @@ SELECT
     j.model      AS provider,
     j.language,
     m.duration_sec,
-    j.started_at,
+    COALESCE(j.started_at, j.created_at) AS started_at,
     j.finished_at,
     j.status
 FROM transcription_jobs j
@@ -108,6 +112,7 @@ _ORDER_LIMIT = "ORDER BY started_at DESC LIMIT ? OFFSET ?"
 
 # ── Serviço ───────────────────────────────────────────────────────────────────
 
+
 class SessionService:
     """Consulta unificada de sessões batch e realtime com suporte a FTS5.
 
@@ -129,7 +134,7 @@ class SessionService:
     ) -> list[SessionRow]:
         log.debug(
             "session_service.list_sessions",
-            search=search,
+            has_search=bool(search),
             limit=limit,
             offset=offset,
         )
@@ -140,9 +145,7 @@ class SessionService:
             log.exception("session_service.list_sessions.error")
             return []
 
-    def get_session_detail(
-        self, source_type: str, source_id: str
-    ) -> SessionDetail:
+    def get_session_detail(self, source_type: str, source_id: str) -> SessionDetail:
         log.debug(
             "session_service.get_detail",
             source_type=source_type,
@@ -154,6 +157,13 @@ class SessionService:
 
     def delete_session(self, source_type: str, source_id: str) -> None:
         """Remove permanentemente uma sessão e todos os seus dados associados."""
+        if source_type not in {"batch", "realtime"}:
+            raise ValueError("Tipo de sessão inválido")
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            self._delete_session(source_type, source_id)
+
+    def _delete_session(self, source_type: str, source_id: str) -> None:
         log.info(
             "session_service.delete",
             source_type=source_type,
@@ -166,37 +176,30 @@ class SessionService:
             ).fetchone()
             media_id: int | None = row["media_file_id"] if row else None
             # Limpa provider_runs (sem FK CASCADE)
-            self._conn.execute(
-                "DELETE FROM provider_runs WHERE job_id = ?", (source_id,)
-            )
+            self._conn.execute("DELETE FROM provider_runs WHERE job_id = ?", (source_id,))
             # Apaga job — CASCADE apaga segments, words, speakers, exports
             # (os triggers FTS5 disparam automaticamente para cada segmento)
-            self._conn.execute(
-                "DELETE FROM transcription_jobs WHERE id = ?", (source_id,)
-            )
+            self._conn.execute("DELETE FROM transcription_jobs WHERE id = ?", (source_id,))
             # Apaga media_file se nenhum outro job referenciar
             if media_id is not None:
                 remaining = self._conn.execute(
-                    "SELECT COUNT(*) AS c FROM transcription_jobs"
-                    " WHERE media_file_id = ?",
+                    "SELECT COUNT(*) AS c FROM transcription_jobs WHERE media_file_id = ?",
                     (media_id,),
                 ).fetchone()["c"]
                 if remaining == 0:
-                    self._conn.execute(
-                        "DELETE FROM media_files WHERE id = ?", (media_id,)
-                    )
+                    self._conn.execute("DELETE FROM media_files WHERE id = ?", (media_id,))
         else:
-            self._conn.execute(
-                "DELETE FROM provider_runs WHERE session_id = ?", (source_id,)
-            )
+            self._conn.execute("DELETE FROM provider_runs WHERE session_id = ?", (source_id,))
             # CASCADE apaga realtime_events (triggers FTS5 disparam)
+            self._conn.execute("DELETE FROM realtime_sessions WHERE id = ?", (source_id,))
+        for table in ("ai_summaries", "ai_topics", "ai_highlights"):
             self._conn.execute(
-                "DELETE FROM realtime_sessions WHERE id = ?", (source_id,)
+                f"DELETE FROM {table} WHERE source_type = ? AND session_id = ?",
+                (source_type, source_id),
             )
         # Remove summary/embedding scaffold se existir
         self._conn.execute(
-            "DELETE FROM session_summaries"
-            " WHERE source_type = ? AND source_id = ?",
+            "DELETE FROM session_summaries WHERE source_type = ? AND source_id = ?",
             (source_type, source_id),
         )
         log.info(
@@ -205,9 +208,7 @@ class SessionService:
             source_id=source_id,
         )
 
-    def reexport(
-        self, source_type: str, source_id: str, fmt: str, dest_path: Path
-    ) -> None:
+    def reexport(self, source_type: str, source_id: str, fmt: str, dest_path: Path) -> Path:
         log.info(
             "session_service.reexport",
             source_type=source_type,
@@ -215,9 +216,10 @@ class SessionService:
             fmt=fmt,
             dest=str(dest_path),
         )
-        result = self._build_result(source_type, source_id)
-        _export(result, fmt, dest_path)  # type: ignore[arg-type]
-        log.info("session_service.reexport.done", path=str(dest_path))
+        result = self.build_result(source_type, source_id)
+        output = _export(result, fmt, dest_path)
+        log.info("session_service.reexport.done", path=str(output))
+        return output
 
     # ── Internos ─────────────────────────────────────────────────────────
 
@@ -245,12 +247,7 @@ class SessionService:
             )
             params: tuple = (term, term, limit, offset)
         else:
-            sql = (
-                _SELECT_BATCH
-                + "UNION ALL\n"
-                + _SELECT_REALTIME
-                + _ORDER_LIMIT
-            )
+            sql = _SELECT_BATCH + "UNION ALL\n" + _SELECT_REALTIME + _ORDER_LIMIT
             params = (limit, offset)
 
         return self._conn.execute(sql, params).fetchall()
@@ -265,9 +262,7 @@ class SessionService:
             raise ValueError(f"Sessão não encontrada: {source_type}/{source_id}")
         return SessionRow(**dict(row))
 
-    def _get_segments(
-        self, source_type: str, source_id: str
-    ) -> list[SegmentSummary]:
+    def _get_segments(self, source_type: str, source_id: str) -> list[SegmentSummary]:
         if source_type == "batch":
             cur = self._conn.execute(
                 "SELECT idx, start_sec, end_sec, text, speaker"
@@ -301,33 +296,69 @@ class SessionService:
             for r in cur.fetchall()
         ]
 
-    def _build_result(
-        self, source_type: str, source_id: str
-    ) -> TranscriptionResult:
-        """Reconstrói TranscriptionResult do banco para re-exportação."""
+    def build_result(self, source_type: str, source_id: str) -> TranscriptionResult:
+        """Recompõe o mesmo resultado para a fila, a captura e o histórico."""
         row = self._get_row(source_type, source_id)
-        segs = self._get_segments(source_type, source_id)
+        if source_type == "batch":
+            return self._batch_result(row)
+
         segments = [
-            Segment(
-                index=s.idx,
-                start=s.start_sec,
-                end=s.end_sec,
-                text=s.text,
-                speaker=s.speaker,
-            )
-            for s in segs
+            Segment(index=s.idx, start=s.start_sec, end=s.end_sec, text=s.text, speaker=s.speaker)
+            for s in self._get_segments(source_type, source_id)
         ]
-        duration = row.duration_sec or (
-            max((s.end_sec for s in segs), default=0.0) if segs else 0.0
-        )
+        duration = row.duration_sec or max((s.end for s in segments), default=0.0)
+        model = self._conn.execute(
+            "SELECT model FROM realtime_sessions WHERE id = ?", (source_id,)
+        ).fetchone()["model"]
         return TranscriptionResult(
-            media=MediaInfo(path=row.title, duration_sec=duration),
-            params=TranscriptionParams(
-                model=row.provider or "unknown",
-                device="cpu",
-                compute_type="",
-            ),
+            media=MediaInfo(path=source_id, duration_sec=duration),
+            params=TranscriptionParams(model=model or row.provider or "realtime"),
             language=row.language,
             duration_sec=duration,
             segments=segments,
+            speakers=sorted({s.speaker for s in segments if s.speaker}),
         )
+
+    def _batch_result(self, row: SessionRow) -> TranscriptionResult:
+        words: dict[int, list[Word]] = {}
+        for item in self._conn.execute(
+            """SELECT w.segment_id, w.start_sec AS start, w.end_sec AS end,
+                      w.text, w.probability, w.speaker
+               FROM words w JOIN segments s ON s.id = w.segment_id
+               WHERE s.job_id = ? ORDER BY w.id""",
+            (row.source_id,),
+        ):
+            words.setdefault(item["segment_id"], []).append(Word(**dict(item)))
+
+        segments = [
+            Segment(**dict(item), words=words.get(item["id"], []))
+            for item in self._conn.execute(
+                """SELECT id, idx AS 'index', start_sec AS start, end_sec AS end,
+                          text, speaker, avg_logprob, no_speech_prob
+                   FROM segments WHERE job_id = ? ORDER BY idx""",
+                (row.source_id,),
+            )
+        ]
+        metadata = self._conn.execute(
+            "SELECT payload FROM result_metadata WHERE job_id = ?", (row.source_id,)
+        ).fetchone()
+        if metadata:
+            result = TranscriptionResult.model_validate_json(metadata["payload"])
+            result.segments = segments
+            return result
+
+        # Registros anteriores à versão 5 não possuem metadados completos.
+        job = self._conn.execute(
+            "SELECT * FROM transcription_jobs WHERE id = ?", (row.source_id,)
+        ).fetchone()
+        return TranscriptionResult(
+            media=MediaInfo(path=row.title, duration_sec=row.duration_sec),
+            params=TranscriptionParams(**dict(job)),
+            language=row.language,
+            duration_sec=row.duration_sec,
+            segments=segments,
+            speakers=sorted({s.speaker for s in segments if s.speaker}),
+        )
+
+    def close(self) -> None:
+        self._conn.close()

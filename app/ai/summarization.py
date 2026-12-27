@@ -1,4 +1,5 @@
 """Sumarizacao via IA: OllamaSummarizer (async) + NoopSummarizer (legado/testes)."""
+
 from __future__ import annotations
 
 import uuid

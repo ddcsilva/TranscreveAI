@@ -47,7 +47,9 @@ def test_full_roundtrip(tmp_db_path: Path, sample_result) -> None:
     assert len(rows) == 1
     assert rows[0]["status"] == JobStatus.COMPLETED.value
 
-    segs = conn.execute("SELECT * FROM segments WHERE job_id = ? ORDER BY idx", (job_id,)).fetchall()
+    segs = conn.execute(
+        "SELECT * FROM segments WHERE job_id = ? ORDER BY idx", (job_id,)
+    ).fetchall()
     assert len(segs) == 3
     assert segs[0]["text"] == "Ola, mundo."
 

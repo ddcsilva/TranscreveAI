@@ -1,10 +1,12 @@
 """Janela principal do TranscreveAI — interface totalmente em Português (Brasil)."""
+
 from __future__ import annotations
 
 import datetime
+import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,30 +29,34 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSpinBox,
     QStatusBar,
-    QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from app.core.config import get_settings
 from app.core.events import JobStatus, JobStatusEvent, ProgressEvent, SegmentEvent
+from app.core.logging import get_logger
 from app.core.runtime import RuntimeInfo, probe_runtime, resolve_compute_type, resolve_device
 from app.transcription.schemas import TranscriptionParams
 from app.workers.job_queue import JobQueue
 from app.workers.qt_worker import start_worker_thread
 
+log = get_logger(__name__)
+
 # ─── Catálogos ───────────────────────────────────────────────────────────────
 
 _MODELOS: list[tuple[str, str]] = [
+    ("turbo — multilíngue, padrão", "turbo"),
     ("tiny  — CPU, ultra-rápido, qualidade menor", "tiny"),
     ("base  — CPU, rápido, qualidade razoável", "base"),
     ("small — CPU, bom equilíbrio velocidade/qualidade", "small"),
     ("medium — GPU recomendada, boa qualidade", "medium"),
-    ("large-v2 — GPU obrigatória, excelente qualidade", "large-v2"),
-    ("large-v3 — GPU obrigatória, melhor qualidade geral ★", "large-v3"),
-    ("distil-large-v3 — GPU, 6× mais rápido, qualidade semelhante ao large-v3 ★", "distil-large-v3"),
+    ("large-v2 — GPU recomendada, excelente qualidade", "large-v2"),
+    ("large-v3 — GPU recomendada, melhor qualidade geral ★", "large-v3"),
+    ("distil-large-v3 — GPU, somente inglês", "distil-large-v3"),
     ("distil-medium.en — GPU, inglês apenas, muito rápido", "distil-medium.en"),
 ]
 
@@ -71,34 +77,34 @@ _IDIOMAS: list[tuple[str, str]] = [
 ]
 
 # Índices das colunas da tabela de jobs
-_COL_ARQUIVO   = 0
-_COL_IDIOMA    = 1
-_COL_DURACAO   = 2
-_COL_STATUS    = 3
+_COL_ARQUIVO = 0
+_COL_IDIOMA = 1
+_COL_DURACAO = 2
+_COL_STATUS = 3
 _COL_PROGRESSO = 4
-_COL_ETAPA     = 5
-_COL_JOBID     = 6   # oculta
+_COL_ETAPA = 5
+_COL_JOBID = 6  # oculta
 
 # Traduções pt-BR para status e etapas
 _STATUS_PT: dict[str, str] = {
-    "pending":   "aguardando",
-    "running":   "processando",
+    "pending": "aguardando",
+    "running": "processando",
     "completed": "concluído",
-    "failed":    "falha",
+    "failed": "falha",
     "cancelled": "cancelado",
 }
 
 _ETAPA_PT: dict[str, str] = {
-    "queued":           "na fila",
-    "probing":          "analisando mídia",
+    "queued": "na fila",
+    "probing": "analisando mídia",
     "extracting_audio": "extraindo áudio",
-    "vad":              "detectando voz",
-    "transcribing":     "transcrevendo",
-    "aligning":         "alinhando palavras",
-    "diarizing":        "identificando falantes",
-    "exporting":        "exportando",
-    "persisting":       "salvando",
-    "done":             "concluído",
+    "vad": "detectando voz",
+    "transcribing": "transcrevendo",
+    "aligning": "alinhando palavras",
+    "diarizing": "identificando falantes",
+    "exporting": "exportando",
+    "persisting": "salvando",
+    "done": "concluído",
 }
 
 
@@ -132,6 +138,7 @@ class _TabelaComArrastar(QTableWidget):
 
 # ─── Worker de detecção de runtime (roda em QThread) ─────────────────────────
 
+
 class _RuntimeProbeWorker(QObject):
     done = Signal(object)  # RuntimeInfo
 
@@ -142,12 +149,15 @@ class _RuntimeProbeWorker(QObject):
 
 # ─── Janela Principal ─────────────────────────────────────────────────────────
 
+
 class MainWindow(QMainWindow):
     # Signal emitido pela pipeline RT (de outra thread) e entregue na main thread pelo Qt
     _rt_segment = Signal(SegmentEvent)
 
     def __init__(self) -> None:
         super().__init__()
+        theme = Path(__file__).parent / "styles" / "dark.qss"
+        self.setStyleSheet(theme.read_text(encoding="utf-8"))
         self.setWindowTitle("TranscreveAI — Transcrição Local com Whisper")
         self.resize(1200, 800)
         self.setMinimumSize(900, 600)
@@ -222,8 +232,10 @@ class MainWindow(QMainWindow):
         self.abas.addTab(self._aba_configuracoes(), "⚙  Configurações")
         # Aba de histórico — inserida no final para não alterar índices existentes
         from app.ui.widgets.session_history import SessionHistoryWidget
+
         self._session_history = SessionHistoryWidget()
         self.abas.addTab(self._session_history, "📋  Sessões")
+        self.abas.currentChanged.connect(self._ao_mudar_aba)
         layout.addWidget(self.abas, stretch=3)
 
         caixa_log = QGroupBox("Atividade")
@@ -240,6 +252,11 @@ class MainWindow(QMainWindow):
         self.setStatusBar(QStatusBar())
 
     # ── Aba Transcrição ──────────────────────────────────────────────────
+
+    @Slot(int)
+    def _ao_mudar_aba(self, index: int) -> None:
+        if self.abas.widget(index) is self._session_history:
+            self._session_history.refresh()
 
     def _aba_transcricao(self) -> QWidget:
         w = QWidget()
@@ -294,14 +311,20 @@ class MainWindow(QMainWindow):
 
         self.tabela = _TabelaComArrastar()
         self.tabela.setColumnCount(7)
+        self.tabela.verticalHeader().setDefaultSectionSize(36)
         self.tabela.setHorizontalHeaderLabels(
             ["Arquivo", "Idioma", "Duração", "Status", "Progresso", "Etapa", "ID"]
         )
-        self.tabela.horizontalHeader().setSectionResizeMode(_COL_ARQUIVO, QHeaderView.ResizeMode.Stretch)
-        self.tabela.horizontalHeader().setSectionResizeMode(_COL_PROGRESSO, QHeaderView.ResizeMode.Fixed)
-        self.tabela.setColumnWidth(_COL_IDIOMA,    90)
-        self.tabela.setColumnWidth(_COL_DURACAO,   80)
-        self.tabela.setColumnWidth(_COL_STATUS,   110)
+        self.tabela.horizontalHeader().setSectionResizeMode(
+            _COL_ARQUIVO, QHeaderView.ResizeMode.Stretch
+        )
+        self.tabela.horizontalHeader().setSectionResizeMode(
+            _COL_PROGRESSO, QHeaderView.ResizeMode.Fixed
+        )
+        self.tabela.setColumnWidth(_COL_IDIOMA, 96)
+        self.tabela.setColumnWidth(_COL_ETAPA, 205)
+        self.tabela.setColumnWidth(_COL_DURACAO, 80)
+        self.tabela.setColumnWidth(_COL_STATUS, 110)
         self.tabela.setColumnWidth(_COL_PROGRESSO, 130)
         self.tabela.setColumnHidden(_COL_JOBID, True)
         self.tabela.setSelectionBehavior(self.tabela.SelectionBehavior.SelectRows)
@@ -313,11 +336,11 @@ class MainWindow(QMainWindow):
         self.tabela.set_callback_drop(self._adicionar_por_caminhos)
         layout.addWidget(self.tabela, stretch=2)
 
-        caixa_seg = QGroupBox("Transcrição em Andamento")
+        caixa_seg = QGroupBox("Texto da transcrição")
         lay_seg = QVBoxLayout(caixa_seg)
         self.painel_transcricao = QPlainTextEdit()
         self.painel_transcricao.setReadOnly(True)
-        self.painel_transcricao.setMaximumHeight(160)
+        self.painel_transcricao.setMinimumHeight(135)
         self.painel_transcricao.setPlaceholderText(
             "Os segmentos transcritos aparecerão aqui em tempo real enquanto o modelo processa o áudio…"
         )
@@ -337,7 +360,7 @@ class MainWindow(QMainWindow):
 
         aviso = QLabel(
             "🔴  <b>Modo Tempo Real (hibrido)</b> — providers plugaveis Local/Cloud. "
-            "O perfil <b>Balanced</b> usa <b>distil-large-v3</b> local (RTX recomendada). "
+            "O perfil <b>Balanced</b> usa <b>turbo</b> local (RTX recomendada). "
             "<b>Ultra Realtime</b> exige opt-in cloud (Deepgram) e chave configurada."
         )
         aviso.setWordWrap(True)
@@ -355,7 +378,7 @@ class MainWindow(QMainWindow):
         _sel_combo(self.rt_perfil, self.settings.default_profile)
         self.rt_perfil.setToolTip(
             "Economy        -> modelo pequeno, baixo consumo\n"
-            "Balanced       -> distil-large-v3 GPU, padrao RTX 4050 (recomendado)\n"
+            "Balanced       -> turbo multilíngue (recomendado)\n"
             "Ultra Realtime -> Deepgram cloud, baixissima latencia (requer chave)\n"
             "Premium        -> large-v3 local, maxima qualidade (latencia maior)\n"
             "Offline Safe   -> cloud bloqueado mesmo com chave"
@@ -369,8 +392,12 @@ class MainWindow(QMainWindow):
         form.addRow(self.rt_descricao_perfil)
 
         # Status credenciais cloud (sem expor a chave)
-        dg_status = "✅ chave configurada" if self.settings.deepgram_api_key else "⚪ chave nao configurada"
-        gq_status = "✅ chave configurada" if self.settings.groq_api_key else "⚪ chave nao configurada"
+        dg_status = (
+            "✅ chave configurada" if self.settings.deepgram_api_key else "⚪ chave nao configurada"
+        )
+        gq_status = (
+            "✅ chave configurada" if self.settings.groq_api_key else "⚪ chave nao configurada"
+        )
         self.rt_cloud_status = QLabel(
             f"Cloud: Deepgram {dg_status}  •  Groq {gq_status}  •  "
             f"opt-in global: {'sim' if self.settings.allow_cloud else 'nao'}"
@@ -392,14 +419,16 @@ class MainWindow(QMainWindow):
         self.rt_dispositivo.addItem("(dispositivo padrão do sistema)", None)
         for d in list_microphones():
             self.rt_dispositivo.addItem(f"{d.index}: {d.name}", d.index)
-        self.rt_dispositivo.setToolTip("Microfone específico. Mantenha padrão se não tiver certeza.")
+        self.rt_dispositivo.setToolTip(
+            "Microfone específico. Mantenha padrão se não tiver certeza."
+        )
         form.addRow("Dispositivo:", self.rt_dispositivo)
 
         n_lb = len(list_loopback_devices())
         lbl_lb = QLabel(
             f"✅  {n_lb} dispositivo(s) loopback detectado(s)."
-            if n_lb > 0 else
-            "❌  Nenhum loopback. Instale: pip install soundcard"
+            if n_lb > 0
+            else "❌  Nenhum loopback. Instale: pip install soundcard"
         )
         lbl_lb.setWordWrap(True)
         form.addRow(lbl_lb)
@@ -415,7 +444,9 @@ class MainWindow(QMainWindow):
         self.rt_btn_exportar = QPushButton("💾  Exportar Sessão…")
         self.rt_btn_exportar.setMinimumHeight(36)
         self.rt_btn_exportar.setEnabled(False)
-        self.rt_btn_exportar.setToolTip("Exporta os segmentos da última sessão (TXT, MD, JSON, SRT, VTT)")
+        self.rt_btn_exportar.setToolTip(
+            "Exporta os segmentos da última sessão (TXT, MD, JSON, SRT, VTT)"
+        )
         self.rt_btn_iniciar.clicked.connect(self._ao_rt_iniciar)
         self.rt_btn_parar.clicked.connect(self._ao_rt_parar)
         self.rt_btn_exportar.clicked.connect(self._ao_rt_exportar)
@@ -450,11 +481,9 @@ class MainWindow(QMainWindow):
             self.settings.gemini_model = model_id
         # Persiste para o próximo início da aplicação
         try:
-            from pathlib import Path
-
             from dotenv import set_key
 
-            env_file = str(Path(__file__).resolve().parent.parent.parent / ".env")
+            env_file = str(Path.cwd() / ".env")
             set_key(env_file, "TRANSCREVEAI_LLM_PROVIDER", provider)
             if provider == "ollama":
                 set_key(env_file, "TRANSCREVEAI_OLLAMA_MODEL", model_id)
@@ -466,12 +495,13 @@ class MainWindow(QMainWindow):
     @Slot()
     def _ao_perfil_mudou(self) -> None:
         from app.settings.profiles import get_profile
+
         codigo = self.rt_perfil.currentData() or "balanced"
         try:
             cfg = get_profile(codigo)
             self.rt_descricao_perfil.setText(cfg.description)
         except Exception:  # noqa: BLE001
-            pass
+            log.warning("profile_update_failed")
 
     # ── Aba Configurações ────────────────────────────────────────────────
 
@@ -490,18 +520,18 @@ class MainWindow(QMainWindow):
         self.cfg_modelo = QComboBox()
         for rotulo, valor in _MODELOS:
             self.cfg_modelo.addItem(rotulo, valor)
+        if self.cfg_modelo.findData(self.settings.model) < 0:
+            self.cfg_modelo.addItem(self.settings.model, self.settings.model)
         _sel_combo(self.cfg_modelo, self.settings.model)
         self.cfg_modelo.setToolTip(
             "tiny / base / small  → CPU (sem GPU), rápidos, qualidade menor\n"
             "medium               → GPU recomendada\n"
             "large-v2 / large-v3  → GPU ≥ 4 GB VRAM, melhor qualidade\n"
-            "distil-large-v3      → GPU, 6× mais rápido ★ recomendado\n\n"
+            "distil-large-v3      → GPU, somente inglês\n\n"
             "Primeiro uso: baixa ~1–3 GB do Hugging Face automaticamente."
         )
         form_m.addRow("Modelo:", self.cfg_modelo)
-        nota_m = QLabel(
-            "ℹ️  Na primeira execução o modelo é baixado e armazenado em cache local."
-        )
+        nota_m = QLabel("ℹ️  Na primeira execução o modelo é baixado e armazenado em cache local.")
         nota_m.setWordWrap(True)
         nota_m.setObjectName("noteLabel")
         form_m.addRow(nota_m)
@@ -593,6 +623,8 @@ class MainWindow(QMainWindow):
             "✅ Recomendado manter ativado."
         )
         form_q.addRow(self.cfg_vad)
+        self.cfg_normalizar = QCheckBox("Normalizar volume antes da transcrição (FFmpeg)")
+        form_q.addRow(self.cfg_normalizar)
 
         self.cfg_timestamps_palavra = QCheckBox("Gerar timestamps por palavra")
         self.cfg_timestamps_palavra.setToolTip(
@@ -605,9 +637,7 @@ class MainWindow(QMainWindow):
         self.cfg_feixe = QSpinBox()
         self.cfg_feixe.setRange(1, 10)
         self.cfg_feixe.setValue(5)
-        self.cfg_feixe.setToolTip(
-            "Beam search: 1 = mais rápido, 5 = padrão ★, 10 = mais preciso."
-        )
+        self.cfg_feixe.setToolTip("Beam search: 1 = mais rápido, 5 = padrão ★, 10 = mais preciso.")
         form_q.addRow("Tamanho do feixe:", self.cfg_feixe)
         layout.addWidget(caixa_q)
 
@@ -615,17 +645,19 @@ class MainWindow(QMainWindow):
         caixa_dia = QGroupBox("Diarização de Falantes — Quem Falou o Quê")
         form_dia = QFormLayout(caixa_dia)
         form_dia.setVerticalSpacing(10)
-        self.cfg_diarizacao = QCheckBox("Ativar diarização (requer WhisperX + token HuggingFace)")
+        self.cfg_diarizacao = QCheckBox(
+            "Ativar diarização (requer pyannote.audio + token HuggingFace)"
+        )
         self.cfg_diarizacao.setToolTip(
             "Identifica quem está falando em cada trecho.\n\n"
             "Requisitos:\n"
-            "  1. pip install whisperx\n"
+            "  1. pip install .[diarization]\n"
             "  2. Conta em huggingface.co + aceitar termos pyannote\n"
-            "  3. Adicionar no .env:  HF_TOKEN=hf_seu_token"
+            "  3. Adicionar no .env:  HUGGINGFACE_TOKEN=hf_seu_token"
         )
         form_dia.addRow(self.cfg_diarizacao)
         nota_hf = QLabel(
-            "ℹ️  Configure <b>HF_TOKEN</b> no arquivo <code>.env</code> para usar diarização."
+            "ℹ️  Configure <b>HUGGINGFACE_TOKEN</b> no arquivo <code>.env</code> para usar diarização."
         )
         nota_hf.setWordWrap(True)
         nota_hf.setObjectName("noteLabel")
@@ -635,15 +667,15 @@ class MainWindow(QMainWindow):
         # IA — Modelo de Insights
         _LLM_MODELOS = [
             # ── Ollama (local) ────────────────────────────────────────────
-            ("Qwen3 8B — local (Ollama)",                  "ollama", "qwen3:8b"),
-            ("Qwen3 14B — local (Ollama) ★",               "ollama", "qwen3:14b"),
+            ("Qwen3 8B — local (Ollama)", "ollama", "qwen3:8b"),
+            ("Qwen3 14B — local (Ollama) ★", "ollama", "qwen3:14b"),
             # ── Google Gemini (cloud) ─────────────────────────────────────
             ("Gemini 3 Flash Preview ★ — cloud (Google)", "gemini", "gemini-3-flash-preview"),
-            ("Gemini 3.1 Flash Lite — cloud (Google)",    "gemini", "gemini-3.1-flash-lite"),
-            ("Gemini 2.5 Flash — cloud (Google)",         "gemini", "gemini-2.5-flash"),
-            ("Gemini 2.5 Flash Lite — cloud (Google)",    "gemini", "gemini-2.5-flash-lite"),
-            ("Gemini 3.1 Pro Preview — cloud (Google)",   "gemini", "gemini-3.1-pro-preview"),
-            ("Gemini 2.5 Pro — cloud (Google)",           "gemini", "gemini-2.5-pro"),
+            ("Gemini 3.1 Flash Lite — cloud (Google)", "gemini", "gemini-3.1-flash-lite"),
+            ("Gemini 2.5 Flash — cloud (Google)", "gemini", "gemini-2.5-flash"),
+            ("Gemini 2.5 Flash Lite — cloud (Google)", "gemini", "gemini-2.5-flash-lite"),
+            ("Gemini 3.1 Pro Preview — cloud (Google)", "gemini", "gemini-3.1-pro-preview"),
+            ("Gemini 2.5 Pro — cloud (Google)", "gemini", "gemini-2.5-pro"),
         ]
         caixa_llm = QGroupBox("IA — Modelo de Insights")
         form_llm = QFormLayout(caixa_llm)
@@ -655,7 +687,7 @@ class MainWindow(QMainWindow):
         self.cfg_llm_modelo.setToolTip(
             "Modelo usado para gerar Resumo, Tópicos e Destaques.\n\n"
             "Qwen3 8B / 14B → IA local via Ollama (sem internet, sem API key)\n"
-            "Gemini Flash    → cloud Google (requer GEMINI_API_KEY no .env)"
+            "Gemini envia texto ao Google (requer TRANSCREVEAI_ALLOW_CLOUD=true e GEMINI_API_KEY)"
         )
         # Selecionar o modelo atualmente configurado
         _cur_provider = getattr(self.settings, "llm_provider", "ollama")
@@ -669,6 +701,11 @@ class MainWindow(QMainWindow):
             if _p == _cur_provider and _m == _cur_model:
                 self.cfg_llm_modelo.setCurrentIndex(_i)
                 break
+        else:
+            self.cfg_llm_modelo.addItem(
+                f"{_cur_model} ({_cur_provider})", (_cur_provider, _cur_model)
+            )
+            self.cfg_llm_modelo.setCurrentIndex(self.cfg_llm_modelo.count() - 1)
         self.cfg_llm_modelo.currentIndexChanged.connect(self._ao_llm_modelo_mudou)
         form_llm.addRow("Modelo:", self.cfg_llm_modelo)
 
@@ -677,6 +714,8 @@ class MainWindow(QMainWindow):
             if getattr(self.settings, "gemini_api_key", None)
             else "⚪ sem chave — adicione GEMINI_API_KEY no .env para usar Gemini"
         )
+        if not self.settings.allow_cloud:
+            _gemini_status = "Nuvem bloqueada. Gemini requer TRANSCREVEAI_ALLOW_CLOUD=true no .env."
         self._lbl_gemini_status = QLabel(_gemini_status)
         self._lbl_gemini_status.setWordWrap(True)
         self._lbl_gemini_status.setObjectName("noteLabel")
@@ -747,11 +786,11 @@ class MainWindow(QMainWindow):
     def _atualizar_status_runtime(self) -> None:
         rt = self.runtime
         dev = resolve_device(self.settings.device, rt)
-        gpu_txt = f"✅  GPU: {rt.cuda_device_name}" if rt.cuda_available else "❌  GPU: não detectada"
-        ff_txt  = "✅  FFmpeg: disponível" if rt.ffmpeg_available else "❌  FFmpeg: NÃO ENCONTRADO"
-        self.label_runtime.setText(
-            f"{gpu_txt}\n{ff_txt}\nDispositivo efetivo: {dev.upper()}"
+        gpu_txt = (
+            f"✅  GPU: {rt.cuda_device_name}" if rt.cuda_available else "❌  GPU: não detectada"
         )
+        ff_txt = "✅  FFmpeg: disponível" if rt.ffmpeg_available else "❌  FFmpeg: NÃO ENCONTRADO"
+        self.label_runtime.setText(f"{gpu_txt}\n{ff_txt}\nDispositivo efetivo: {dev.upper()}")
         self.statusBar().showMessage(
             f"  {'GPU: ' + rt.cuda_device_name if rt.cuda_available else 'CPU'}  │  "
             f"Dispositivo: {dev.upper()}  │  "
@@ -759,7 +798,8 @@ class MainWindow(QMainWindow):
         )
         if not rt.ffmpeg_available:
             QMessageBox.critical(
-                self, "FFmpeg não encontrado",
+                self,
+                "FFmpeg não encontrado",
                 "O FFmpeg não foi encontrado no PATH.\n\n"
                 "Instale com:\n    winget install yt-dlp.FFmpeg\n\n"
                 "Após instalar, reinicie o TranscreveAI.",
@@ -776,12 +816,13 @@ class MainWindow(QMainWindow):
         ct = resolve_compute_type(ct_pref, dev)
         lang = self.cfg_idioma.currentData() or None
         return TranscriptionParams(
-            model=self.cfg_modelo.currentData() or "large-v3",
+            model=self.cfg_modelo.currentData() or self.settings.model,
             device=dev,  # type: ignore[arg-type]
             compute_type=ct,
             language=lang if lang else None,
             task=self.cfg_tarefa.currentData() or "transcribe",
             vad_enabled=self.cfg_vad.isChecked(),
+            normalize_loudness=self.cfg_normalizar.isChecked(),
             diarize=self.cfg_diarizacao.isChecked(),
             align_words=self.cfg_timestamps_palavra.isChecked(),
             batch_size=self.cfg_lote.value(),
@@ -795,7 +836,9 @@ class MainWindow(QMainWindow):
     @Slot()
     def _ao_adicionar_arquivos(self) -> None:
         arquivos, _ = QFileDialog.getOpenFileNames(
-            self, "Selecionar Arquivos de Áudio ou Vídeo", "",
+            self,
+            "Selecionar Arquivos de Áudio ou Vídeo",
+            "",
             "Áudio e Vídeo (*.mp3 *.wav *.m4a *.flac *.ogg *.opus "
             "*.mp4 *.mkv *.mov *.avi *.webm *.ts *.aac *.wma);;Todos (*.*)",
         )
@@ -805,7 +848,8 @@ class MainWindow(QMainWindow):
     def _adicionar_por_caminhos(self, caminhos: list[str]) -> None:
         if not self.runtime.ffmpeg_available:
             QMessageBox.critical(
-                self, "FFmpeg não encontrado",
+                self,
+                "FFmpeg não encontrado",
                 "O FFmpeg é necessário para processar mídia.\n\n"
                 "Instale com:\n    winget install yt-dlp.FFmpeg",
             )
@@ -838,7 +882,8 @@ class MainWindow(QMainWindow):
             return
         if si.data(Qt.ItemDataRole.UserRole) != JobStatus.COMPLETED.value:
             QMessageBox.information(
-                self, "Exportar",
+                self,
+                "Exportar",
                 f"O job ainda não foi concluído (status: {si.text()}).\n"
                 "Aguarde o término da transcrição.",
             )
@@ -856,17 +901,17 @@ class MainWindow(QMainWindow):
         if manual.exists():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(manual)))
         else:
-            QMessageBox.information(
-                self, "Manual não encontrado",
-                f"MANUAL.md não encontrado em:\n{manual}",
+            QDesktopServices.openUrl(
+                QUrl("https://github.com/ddcsilva/TranscreveAI/blob/master/MANUAL.md")
             )
 
     @Slot()
     def _ao_sobre(self) -> None:
         QMessageBox.about(
-            self, "Sobre o TranscreveAI",
+            self,
+            "Sobre o TranscreveAI",
             "<h2>TranscreveAI v0.1</h2>"
-            "<p>Plataforma de transcrição 100% local — seus arquivos nunca saem do seu PC.</p>"
+            "<p>Transcrição local por padrão. Serviços em nuvem exigem autorização.</p>"
             "<p><b>Stack:</b> PySide6 · faster-whisper · CTranslate2 · FFmpeg · SQLite</p>"
             f"<p><b>Dados em:</b> <code>{self.settings.data_dir}</code></p>",
         )
@@ -896,9 +941,19 @@ class MainWindow(QMainWindow):
 
     def _ao_selecao_mudou(self, *_) -> None:
         tem = bool(self.tabela.selectedIndexes())
-        self.btn_cancelar.setEnabled(tem)
+        self.btn_cancelar.setEnabled(
+            tem
+            and any(
+                self.tabela.item(i.row(), _COL_STATUS).data(Qt.ItemDataRole.UserRole)
+                in (JobStatus.PENDING.value, JobStatus.RUNNING.value)
+                for i in self.tabela.selectedIndexes()
+                if self.tabela.item(i.row(), _COL_STATUS)
+            )
+        )
         pode_exp = any(
-            (self.tabela.item(lin, _COL_STATUS) or QTableWidgetItem()).data(Qt.ItemDataRole.UserRole)
+            (self.tabela.item(lin, _COL_STATUS) or QTableWidgetItem()).data(
+                Qt.ItemDataRole.UserRole
+            )
             == JobStatus.COMPLETED.value
             for lin in {i.row() for i in self.tabela.selectedIndexes()}
         )
@@ -909,86 +964,71 @@ class MainWindow(QMainWindow):
     # ════════════════════════════════════════════════════════════════════════
 
     def _exportar_job(self, job_id: str) -> None:
-        from app.database.connection import get_connection
+        self._exportar_sessao("batch", job_id)
 
-        conn = get_connection()
-        row = conn.execute(
-            "SELECT j.*, m.path AS media_path, m.duration_sec "
-            "FROM transcription_jobs j "
-            "JOIN media_files m ON j.media_file_id = m.id WHERE j.id = ?",
-            (job_id,),
-        ).fetchone()
-        if row is None:
-            QMessageBox.warning(self, "Exportar", "Job não encontrado no banco de dados.")
+    def _exportar_sessao(self, tipo: str, session_id: str) -> None:
+        from contextlib import closing
+
+        from app.database.session_service import SessionService
+        from app.exports import export
+
+        try:
+            with closing(SessionService()) as service:
+                resultado = service.build_result(tipo, session_id)
+        except (ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Exportar", str(exc))
             return
-        segs = conn.execute(
-            "SELECT * FROM segments WHERE job_id = ? ORDER BY idx", (job_id,)
-        ).fetchall()
-        if not segs:
-            QMessageBox.warning(self, "Exportar", "Nenhum segmento encontrado para este job.")
+        if not resultado.segments:
+            QMessageBox.warning(self, "Exportar", "Nenhum segmento finalizado nesta sessão.")
             return
 
-        nome_base = Path(row["media_path"]).stem
-
-        # 1) Selecionar formatos
-        dlg = _DialogExportarFormatos(nome_base, parent=self)
+        nome = Path(resultado.media.path).stem
+        dlg = _DialogExportarFormatos(nome, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         formatos = dlg.formatos_selecionados()
         if not formatos:
-            QMessageBox.information(self, "Exportar", "Nenhum formato selecionado.")
             return
-
-        # 2) Escolher pasta-pai
-        pasta_pai = QFileDialog.getExistingDirectory(
-            self, "Escolha a pasta onde será criada a subpasta de exportação",
-            str(self.settings.exports_dir),
+        pasta = QFileDialog.getExistingDirectory(
+            self, "Escolha a pasta de exportação", str(self.settings.exports_dir)
         )
-        if not pasta_pai:
+        if not pasta:
             return
-
-        # 3) Criar subpasta
-        subpasta = Path(pasta_pai) / f"{nome_base}_{job_id[:8]}"
-        subpasta.mkdir(parents=True, exist_ok=True)
-
-        from app.transcription.schemas import MediaInfo, Segment, TranscriptionResult
-        from app.exports import export
-
-        resultado = TranscriptionResult(
-            media=MediaInfo(path=str(row["media_path"]), duration_sec=row["duration_sec"]),
-            params=TranscriptionParams(
-                model=row["model"], device=row["device"],
-                compute_type=row["compute_type"], language=row["language"],
-                diarize=bool(row["diarize"]),
-            ),
-            language=row["language"],
-            duration_sec=row["duration_sec"],
-            segments=[
-                Segment(index=s["idx"], start=s["start_sec"], end=s["end_sec"],
-                        text=s["text"], speaker=s["speaker"])
-                for s in segs
-            ],
-        )
-
-        # 4) Exportar apenas os formatos selecionados
-        saidas: dict[str, Path] = {}
-        for fmt in formatos:
-            out = export(resultado, fmt, subpasta / nome_base)  # type: ignore[arg-type]
-            saidas[fmt] = out
-
-        lista = "\n".join(f"  • {fmt.upper()}  →  {Path(p).name}" for fmt, p in saidas.items())
-        QMessageBox.information(
-            self, "Exportação Concluída ✅",
-            f"Arquivos salvos em:\n{subpasta}\n\n{lista}",
-        )
-        self._log(f"💾  Exportado job {job_id[:8]} → {subpasta}")
+        subpasta = Path(pasta) / (f"{nome}_{session_id[:8]}" if tipo == "batch" else nome)
+        if subpasta.is_symlink():
+            QMessageBox.warning(self, "Exportar", "Escolha uma pasta sem link simbólico.")
+            return
+        destinos = {fmt: subpasta / f"{nome}.{fmt}" for fmt in formatos}
+        if (
+            any(p.exists() for p in destinos.values())
+            and QMessageBox.question(
+                self,
+                "Substituir arquivos?",
+                "Substituir os arquivos existentes na pasta de destino?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        try:
+            for fmt, destino in destinos.items():
+                export(resultado, fmt, destino)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Não foi possível exportar", str(exc))
+            return
+        lista = "\n".join(p.name for p in destinos.values())
+        QMessageBox.information(self, "Exportação concluída", f"{subpasta}\n\n{lista}")
+        self._log(f"Exportação concluída em {subpasta}")
 
     def _copiar_transcricao(self, job_id: str) -> None:
         from app.database.connection import get_connection
 
-        segs = get_connection().execute(
-            "SELECT text FROM segments WHERE job_id = ? ORDER BY idx", (job_id,)
-        ).fetchall()
+        segs = (
+            get_connection()
+            .execute("SELECT text FROM segments WHERE job_id = ? ORDER BY idx", (job_id,))
+            .fetchall()
+        )
         if segs:
             texto = " ".join(s["text"].strip() for s in segs if s["text"].strip())
             QApplication.clipboard().setText(texto)
@@ -1020,7 +1060,11 @@ class MainWindow(QMainWindow):
         etapa = self.tabela.item(lin, _COL_ETAPA)
         if etapa is not None:
             etapa_txt = _ETAPA_PT.get(ev.stage, ev.stage)
-            etapa.setText(etapa_txt if not ev.message else f"{etapa_txt}: {ev.message}")
+            etapa.setText(
+                etapa_txt if not ev.message or ev.stage == "done" else f"{etapa_txt} · {ev.message}"
+            )
+            if ev.stage == "diarizing" and ev.message.startswith("Diarização indisponível"):
+                self._log(ev.message)
 
     @Slot(object)
     def _ao_status(self, ev: JobStatusEvent) -> None:
@@ -1032,17 +1076,20 @@ class MainWindow(QMainWindow):
             si.setText(_STATUS_PT.get(ev.status.value, ev.status.value))
             si.setData(Qt.ItemDataRole.UserRole, ev.status.value)
             cor = {
-                JobStatus.PENDING:   QColor("#a6adc8"),
-                JobStatus.RUNNING:   QColor("#89b4fa"),
+                JobStatus.PENDING: QColor("#a6adc8"),
+                JobStatus.RUNNING: QColor("#89b4fa"),
                 JobStatus.COMPLETED: QColor("#a6e3a1"),
-                JobStatus.FAILED:    QColor("#f38ba8"),
+                JobStatus.FAILED: QColor("#f38ba8"),
                 JobStatus.CANCELLED: QColor("#fab387"),
             }.get(ev.status)
             if cor:
                 si.setForeground(cor)
+        self._ao_selecao_mudou()
         if ev.status == JobStatus.COMPLETED:
+            self.tabela.item(lin, _COL_ETAPA).setText("Salvo no histórico")
+            if self.abas.currentWidget() is self._session_history:
+                self._session_history.refresh()
             self._atualizar_idioma_duracao(ev.job_id, lin)
-            self._ao_selecao_mudou()
             self._log(f"✅  Concluído: job {ev.job_id[:8]}")
             # Auto-insights: dispara pipeline semântico se habilitado
             if getattr(self.settings, "auto_insights", False):
@@ -1053,10 +1100,15 @@ class MainWindow(QMainWindow):
                     self._log(f"⚠  Auto-insights falhou: {exc}")
         elif ev.status == JobStatus.RUNNING:
             self._log(f"⚙️   Processando: job {ev.job_id[:8]}")
+        elif ev.status == JobStatus.CANCELLED:
+            self.tabela.item(lin, _COL_ETAPA).setText("Interrompido")
+            self._log(f"Transcrição cancelada · {ev.job_id[:8]}")
         elif ev.error:
+            self.tabela.item(lin, _COL_ETAPA).setText("Erro")
             self._log(f"❌  Falha job {ev.job_id[:8]}: {ev.error}")
-            QMessageBox.critical(self, "Falha na Transcrição",
-                                 f"Job {ev.job_id[:8]}:\n\n{ev.error}")
+            QMessageBox.critical(
+                self, "Falha na Transcrição", f"Job {ev.job_id[:8]}:\n\n{ev.error}"
+            )
 
     @Slot(object)
     def _ao_segmento(self, ev: SegmentEvent) -> None:
@@ -1099,12 +1151,16 @@ class MainWindow(QMainWindow):
         try:
             from app.database.connection import get_connection
 
-            r = get_connection().execute(
-                "SELECT j.language, m.duration_sec "
-                "FROM transcription_jobs j JOIN media_files m ON j.media_file_id = m.id "
-                "WHERE j.id = ?",
-                (job_id,),
-            ).fetchone()
+            r = (
+                get_connection()
+                .execute(
+                    "SELECT j.language, m.duration_sec "
+                    "FROM transcription_jobs j JOIN media_files m ON j.media_file_id = m.id "
+                    "WHERE j.id = ?",
+                    (job_id,),
+                )
+                .fetchone()
+            )
             if not r:
                 return
             ii = self.tabela.item(lin, _COL_IDIOMA)
@@ -1113,9 +1169,9 @@ class MainWindow(QMainWindow):
             dur = r["duration_sec"]
             di = self.tabela.item(lin, _COL_DURACAO)
             if di and dur:
-                di.setText(f"{int(dur)//60}:{int(dur)%60:02d}")
+                di.setText(f"{int(dur) // 60}:{int(dur) % 60:02d}")
         except Exception:  # noqa: BLE001
-            pass
+            log.warning("job_metadata_unavailable", job_id=job_id)
 
     # ════════════════════════════════════════════════════════════════════════
     # Tempo Real
@@ -1134,8 +1190,13 @@ class MainWindow(QMainWindow):
         try:
             cfg = get_profile(profile_code)
             if cfg.allow_cloud and not self.settings.allow_cloud:
+                raise ProviderError(
+                    "Para enviar áudio ao Deepgram, defina TRANSCREVEAI_ALLOW_CLOUD=true no .env."
+                )
+            if cfg.allow_cloud:
                 resp = QMessageBox.question(
-                    self, "Modo Cloud",
+                    self,
+                    "Modo Cloud",
                     f"O perfil <b>{cfg.label}</b> envia áudio para a nuvem ({cfg.provider}).\n\n"
                     "Sua sessão será transmitida ao provider. Deseja continuar?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
@@ -1143,10 +1204,11 @@ class MainWindow(QMainWindow):
                 )
                 if resp != QMessageBox.StandardButton.Yes:
                     return
+            self.painel_rt.clear()
             self._rt_blocos = {}
             repo = RealtimeRepository(get_connection())
             params = self._construir_params()
-            self._pipeline_rt = RealtimePipeline(
+            pipeline = RealtimePipeline(
                 params=params,
                 on_segment=self._rt_segment.emit,
                 source=fonte,
@@ -1154,7 +1216,8 @@ class MainWindow(QMainWindow):
                 profile=Profile(profile_code),
                 repository=repo,
             )
-            self._pipeline_rt.start()
+            pipeline.start()
+            self._pipeline_rt = pipeline
             self.rt_btn_iniciar.setEnabled(False)
             self.rt_btn_parar.setEnabled(True)
             self._log(f"🔴  Tempo real iniciado (perfil: {cfg.label}, fonte: {fonte})")
@@ -1172,75 +1235,13 @@ class MainWindow(QMainWindow):
         self.rt_btn_parar.setEnabled(False)
         if self._last_rt_session_id:
             self.rt_btn_exportar.setEnabled(True)
+        self._session_history.refresh()
         self._log("⏹  Tempo real parado")
 
     @Slot()
     def _ao_rt_exportar(self) -> None:
-        if not self._last_rt_session_id:
-            return
-        from app.database.connection import get_connection
-        from app.database.realtime_repo import RealtimeRepository
-        from app.exports import export
-        from app.transcription.schemas import MediaInfo, Segment, TranscriptionResult
-
-        session_id = self._last_rt_session_id
-        conn = get_connection()
-        finals = RealtimeRepository(conn).session_finals(session_id)
-        if not finals:
-            QMessageBox.warning(self, "Exportar", "Nenhum segmento finalizado nesta sessão.")
-            return
-
-        # Nome base a partir do session_id (ex: rt-7f9ab585)
-        nome_base = session_id.replace("-", "_")
-
-        dlg = _DialogExportarFormatos(session_id, parent=self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        formatos = dlg.formatos_selecionados()
-        if not formatos:
-            QMessageBox.information(self, "Exportar", "Nenhum formato selecionado.")
-            return
-
-        pasta_pai = QFileDialog.getExistingDirectory(
-            self, "Escolha a pasta de exportação",
-            str(self.settings.exports_dir),
-        )
-        if not pasta_pai:
-            return
-
-        subpasta = Path(pasta_pai) / nome_base
-        subpasta.mkdir(parents=True, exist_ok=True)
-
-        # Calcula duração total a partir dos segmentos finais
-        duracao = max((r["end_sec"] for r in finals), default=0.0)
-
-        resultado = TranscriptionResult(
-            media=MediaInfo(path=session_id, duration_sec=duracao),
-            params=TranscriptionParams(model="realtime", device="local", compute_type=""),
-            language=None,
-            duration_sec=duracao,
-            segments=[
-                Segment(
-                    index=r["seg_index"],
-                    start=r["start_sec"],
-                    end=r["end_sec"],
-                    text=r["text"],
-                )
-                for r in finals
-            ],
-        )
-
-        saidas: dict[str, Path] = {}
-        for fmt in formatos:
-            out = export(resultado, fmt, subpasta / nome_base)  # type: ignore[arg-type]
-            saidas[fmt] = out
-
-        lista = "\n".join(f"  • {fmt.upper()}  →  {Path(p).name}" for fmt, p in saidas.items())
-        QMessageBox.information(
-            self, "Exportação Concluída ✅",
-            f"Arquivos salvos em:\n{subpasta}\n\n{lista}",
-        )
-        self._log(f"💾  Sessão RT {session_id} exportada → {subpasta}")
+        if self._last_rt_session_id:
+            self._exportar_sessao("realtime", self._last_rt_session_id)
 
     # ════════════════════════════════════════════════════════════════════════
     # Helpers
@@ -1263,9 +1264,9 @@ class MainWindow(QMainWindow):
     def _adicionar_linha(self, job_id: str, nome: str) -> None:
         lin = self.tabela.rowCount()
         self.tabela.insertRow(lin)
-        self.tabela.setItem(lin, _COL_ARQUIVO,  QTableWidgetItem(nome))
-        self.tabela.setItem(lin, _COL_IDIOMA,   QTableWidgetItem("—"))
-        self.tabela.setItem(lin, _COL_DURACAO,  QTableWidgetItem("—"))
+        self.tabela.setItem(lin, _COL_ARQUIVO, QTableWidgetItem(nome))
+        self.tabela.setItem(lin, _COL_IDIOMA, QTableWidgetItem("—"))
+        self.tabela.setItem(lin, _COL_DURACAO, QTableWidgetItem("—"))
         si = QTableWidgetItem(_STATUS_PT["pending"])
         si.setData(Qt.ItemDataRole.UserRole, "pending")
         si.setForeground(QColor("#a6adc8"))
@@ -1286,8 +1287,14 @@ class MainWindow(QMainWindow):
     def _log_boas_vindas(self) -> None:
         rt = self.runtime
         self._log("🚀  TranscreveAI iniciado com sucesso")
-        self._log(f"🎮  GPU: {rt.cuda_device_name}" if rt.cuda_available else "💻  GPU não detectada (usando CPU)")
-        self._log(f"🔧  FFmpeg: {'disponível' if rt.ffmpeg_available else 'NÃO ENCONTRADO — instale: winget install yt-dlp.FFmpeg'}")
+        self._log(
+            f"🎮  GPU: {rt.cuda_device_name}"
+            if rt.cuda_available
+            else "💻  GPU não detectada (usando CPU)"
+        )
+        self._log(
+            f"🔧  FFmpeg: {'disponível' if rt.ffmpeg_available else 'NÃO ENCONTRADO — instale: winget install yt-dlp.FFmpeg'}"
+        )
         self._log("─" * 55)
         self._log("💡  Arraste arquivos para a tabela ou use Ctrl+O")
         self._log("📖  Manual: menu Ajuda → Abrir Manual…")
@@ -1297,12 +1304,14 @@ class MainWindow(QMainWindow):
     # ════════════════════════════════════════════════════════════════════════
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self.thread.isRunning():
-            ativos = [j for j in self.queue.all()
-                      if j.status in (JobStatus.PENDING, JobStatus.RUNNING)]
+        if self.thread.isRunning() and not getattr(self, "_closing", False):
+            ativos = [
+                j for j in self.queue.all() if j.status in (JobStatus.PENDING, JobStatus.RUNNING)
+            ]
             if ativos:
                 resp = QMessageBox.question(
-                    self, "Job em Andamento",
+                    self,
+                    "Job em Andamento",
                     f"{len(ativos)} job(s) ainda em processamento.\n\n"
                     "Deseja cancelar e sair mesmo assim?\n"
                     "(Os dados transcritos até agora NÃO serão salvos.)",
@@ -1313,49 +1322,53 @@ class MainWindow(QMainWindow):
                     event.ignore()
                     return
 
-        self._log("👋  Encerrando TranscreveAI…")
+        if not getattr(self, "_closing", False):
+            self._log("Encerrando TranscreveAI…")
         if self._pipeline_rt is not None:
             try:
                 self._pipeline_rt.stop()
+                self._pipeline_rt = None
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("capture_shutdown_failed")
         # Cancela todos os jobs — sinaliza a pipeline para parar rápido
         for job in self.queue.all():
             self.queue.cancel(job.id)
-        try:
-            self.worker.stop()   # seta _stop = True
-            self.queue.close()   # notifica o pop() bloqueado
-            self.thread.quit()   # pede encerramento do loop Qt da thread
-            if not self.thread.wait(5000):   # aguarda até 5 s
-                self.thread.terminate()      # força encerramento
-                self.thread.wait(2000)
-        except Exception:  # noqa: BLE001
-            pass
-        # Para o probe de runtime se ainda estiver detectando CUDA
-        try:
-            if self._probe_thread.isRunning():
-                self._probe_thread.terminate()
-                self._probe_thread.wait(500)
-        except Exception:  # noqa: BLE001
-            pass
+        self._closing = True
+        self.worker.stop()
+        self.queue.close()
+        self.thread.quit()
+        self._probe_thread.quit()
+        if self.thread.isRunning() or self._probe_thread.isRunning():
+            # Aguarda a chamada nativa em andamento sem encerrar a thread à força.
+            from PySide6.QtCore import QTimer
+
+            self.setEnabled(False)
+            self.statusBar().showMessage("Aguardando o encerramento das tarefas…")
+            event.ignore()
+            QTimer.singleShot(150, self.close)
+            return
+        self._session_history.close()
         super().closeEvent(event)
 
 
 # ─── Diálogo de seleção de formatos de exportação ───────────────────────────
 
+
 class _DialogExportarFormatos(QDialog):
     """Diálogo para escolher quais formatos exportar."""
 
     _FORMATOS = [
-        ("txt",  "TXT  — Texto simples (fácil de abrir em qualquer editor)"),
-        ("md",   "MD   — Markdown com timestamps formatados"),
+        ("txt", "TXT  — Texto simples (fácil de abrir em qualquer editor)"),
+        ("md", "MD   — Markdown com timestamps formatados"),
         ("json", "JSON — Estrutura completa com metadados e timestamps"),
-        ("srt",  "SRT  — Legendas para VLC, PotPlayer, DaVinci Resolve…"),
-        ("vtt",  "VTT  — Legendas para web (HTML5 <video>)"),
+        ("srt", "SRT  — Legendas para VLC, PotPlayer, DaVinci Resolve…"),
+        ("vtt", "VTT  — Legendas para web (HTML5 <video>)"),
     ]
 
     def __init__(self, nome_arquivo: str, parent=None) -> None:
         super().__init__(parent)
+        theme = Path(__file__).parent / "styles" / "dark.qss"
+        self.setStyleSheet(theme.read_text(encoding="utf-8"))
         self.setWindowTitle("Exportar Transcrição")
         self.setModal(True)
         self.setMinimumWidth(420)
@@ -1391,10 +1404,10 @@ class _DialogExportarFormatos(QDialog):
 
 # ─── Utilitário ──────────────────────────────────────────────────────────────
 
+
 def _sel_combo(combo: QComboBox, valor: str) -> None:
     """Seleciona o item cujo data() corresponde a `valor`."""
     for i in range(combo.count()):
         if combo.itemData(i) == valor:
             combo.setCurrentIndex(i)
             return
-

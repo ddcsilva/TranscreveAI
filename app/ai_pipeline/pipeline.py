@@ -1,9 +1,11 @@
 """Pipeline hierárquico de sumarização: chunks → merge → resumo final."""
+
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from app.ai_pipeline.semantic_queue import SemanticJob
@@ -217,7 +219,7 @@ class SummarizationPipeline:
     ) -> None:
         if self._on_progress is None:
             return
-        try:
+        with contextlib.suppress(Exception):
             self._on_progress(
                 InsightProgressEvent(
                     session_id=job.session_id,
@@ -227,5 +229,3 @@ class SummarizationPipeline:
                     message=message,
                 )
             )
-        except Exception:  # noqa: BLE001 — callback nunca deve crashar o pipeline
-            pass

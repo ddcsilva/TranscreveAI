@@ -1,7 +1,7 @@
 """Testes unitários para OllamaClient (sem I/O real — httpx mockado)."""
+
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -9,8 +9,8 @@ import pytest
 
 from app.llm.ollama_client import OllamaClient, OllamaError
 
-
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture()
 def client() -> OllamaClient:
@@ -55,6 +55,7 @@ def _mock_async_client(
 
 # ── is_available ──────────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_is_available_true(client: OllamaClient) -> None:
     mock = _mock_async_client(get_resp={"models": [{"name": "qwen3:14b"}]})
@@ -80,12 +81,15 @@ async def test_is_available_false_connection_error(client: OllamaClient) -> None
 async def test_is_available_false_http_error(client: OllamaClient) -> None:
     request = httpx.Request("GET", "http://localhost:11434/api/tags")
     response = httpx.Response(503, request=request)
-    mock = _mock_async_client(get_side_effect=httpx.HTTPStatusError("503", request=request, response=response))
+    mock = _mock_async_client(
+        get_side_effect=httpx.HTTPStatusError("503", request=request, response=response)
+    )
     with patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock):
         assert await client.is_available() is False
 
 
 # ── chat ──────────────────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_chat_returns_response(client: OllamaClient) -> None:
@@ -129,9 +133,11 @@ async def test_chat_retries_on_timeout(client: OllamaClient) -> None:
             success_resp,
         ]
     )
-    with patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock):
-        with patch("app.llm.ollama_client.asyncio.sleep", new_callable=AsyncMock):
-            result = await client.chat("teste")
+    with (
+        patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock),
+        patch("app.llm.ollama_client.asyncio.sleep", new_callable=AsyncMock),
+    ):
+        result = await client.chat("teste")
 
     assert result == "ok"
     assert mock.post.call_count == 3
@@ -148,10 +154,12 @@ async def test_chat_raises_after_max_retries() -> None:
     )
     mock = _mock_async_client(post_side_effect=httpx.ConnectError("refused"))
 
-    with patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock):
-        with patch("app.llm.ollama_client.asyncio.sleep", new_callable=AsyncMock):
-            with pytest.raises(OllamaError):
-                await client.chat("teste")
+    with (
+        patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock),
+        patch("app.llm.ollama_client.asyncio.sleep", new_callable=AsyncMock),
+        pytest.raises(OllamaError),
+    ):
+        await client.chat("teste")
 
     assert mock.post.call_count == 2  # max_retries=2
 
@@ -165,9 +173,11 @@ async def test_chat_raises_on_http_status_error(client: OllamaClient) -> None:
     mock = _mock_async_client(
         post_side_effect=httpx.HTTPStatusError("422", request=request, response=response)
     )
-    with patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock):
-        with pytest.raises(OllamaError, match="422"):
-            await client.chat("teste")
+    with (
+        patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock),
+        pytest.raises(OllamaError, match="422"),
+    ):
+        await client.chat("teste")
 
     # Não houve retry para erro HTTP
     assert mock.post.call_count == 1

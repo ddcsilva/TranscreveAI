@@ -1,6 +1,9 @@
 """Widget de histórico de sessões (batch + realtime) com busca FTS5."""
+
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from html import escape
 from pathlib import Path
 from typing import Any
 
@@ -8,8 +11,8 @@ from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
     QObject,
-    QThread,
     Qt,
+    QThread,
     Signal,
     Slot,
 )
@@ -17,7 +20,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -27,8 +29,8 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSplitter,
-    QTabWidget,
     QTableView,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -42,11 +44,12 @@ from app.workers.semantic_worker import SemanticWorker
 
 log = get_logger(__name__)
 
-_COLUNAS = ["Título", "Tipo", "Provider", "Idioma", "Duração", "Data"]
+_COLUNAS = ["Título", "Tipo", "Modelo / serviço", "Idioma", "Duração", "Data"]
 _FORMATOS = ("txt", "md", "json", "srt", "vtt")
 
 
 # ── Model ─────────────────────────────────────────────────────────────────────
+
 
 class _SessionTableModel(QAbstractTableModel):
     def __init__(self, rows: list[SessionRow] | None = None) -> None:
@@ -65,11 +68,11 @@ class _SessionTableModel(QAbstractTableModel):
 
     # ── QAbstractTableModel ───────────────────────────────────────────────
 
-    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return len(self._rows) if not parent.isValid() else 0
+    def rowCount(self, parent: QModelIndex | None = None) -> int:
+        return len(self._rows) if parent is None or not parent.isValid() else 0
 
-    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:
-        return len(_COLUNAS) if not parent.isValid() else 0
+    def columnCount(self, parent: QModelIndex | None = None) -> int:
+        return len(_COLUNAS) if parent is None or not parent.isValid() else 0
 
     def headerData(
         self,
@@ -77,28 +80,19 @@ class _SessionTableModel(QAbstractTableModel):
         orientation: Qt.Orientation,
         role: int = Qt.ItemDataRole.DisplayRole,
     ) -> Any:
-        if (
-            role == Qt.ItemDataRole.DisplayRole
-            and orientation == Qt.Orientation.Horizontal
-        ):
+        if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
             return _COLUNAS[section]
         return None
 
-    def data(
-        self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole
-    ) -> Any:
+    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
         if not index.isValid() or role != Qt.ItemDataRole.DisplayRole:
             return None
         row = self._rows[index.row()]
         col = index.column()
         if col == 0:  # Título
-            return (
-                Path(row.title).name
-                if row.source_type == "batch"
-                else row.title
-            )
+            return Path(row.title).name if row.source_type == "batch" else row.title
         if col == 1:  # Tipo
-            return "Batch" if row.source_type == "batch" else "Tempo Real"
+            return "Arquivo" if row.source_type == "batch" else "Tempo Real"
         if col == 2:  # Provider
             return row.provider or "—"
         if col == 3:  # Idioma
@@ -110,17 +104,26 @@ class _SessionTableModel(QAbstractTableModel):
             return "—"
         if col == 5:  # Data
             dt = row.started_at or ""
-            return dt[:19].replace("T", " ") if dt else "—"
+            if not dt:
+                return "—"
+            try:
+                instant = datetime.fromisoformat(dt)
+            except ValueError:
+                return dt
+            if instant.tzinfo is None:
+                instant = instant.replace(tzinfo=UTC)
+            return instant.astimezone().strftime("%d/%m/%Y %H:%M:%S")
         return None
 
 
 # ── Worker ────────────────────────────────────────────────────────────────────
 
+
 class _SessionWorker(QObject):
-    sessions_loaded = Signal(list)   # list[SessionRow]
-    detail_loaded = Signal(object)   # SessionDetail
-    reexport_done = Signal(str)      # caminho final exportado
-    delete_done = Signal(str, str)   # (source_type, source_id)
+    sessions_loaded = Signal(list)  # list[SessionRow]
+    detail_loaded = Signal(object)  # SessionDetail
+    reexport_done = Signal(str)  # caminho final exportado
+    delete_done = Signal(str, str)  # (source_type, source_id)
     error = Signal(str)
 
     def __init__(self) -> None:
@@ -154,13 +157,11 @@ class _SessionWorker(QObject):
             self.error.emit(str(exc))
 
     @Slot(str, str, str, str)
-    def do_reexport(
-        self, source_type: str, source_id: str, fmt: str, dest: str
-    ) -> None:
+    def do_reexport(self, source_type: str, source_id: str, fmt: str, dest: str) -> None:
         try:
-            self._svc().reexport(source_type, source_id, fmt, Path(dest))
+            output = self._svc().reexport(source_type, source_id, fmt, Path(dest))
             log.info("session_worker.reexport.done", dest=dest)
-            self.reexport_done.emit(dest)
+            self.reexport_done.emit(str(output))
         except Exception as exc:  # noqa: BLE001
             log.exception("session_worker.reexport.error")
             self.error.emit(str(exc))
@@ -177,6 +178,7 @@ class _SessionWorker(QObject):
 
 
 # ── Diálogo de formato ────────────────────────────────────────────────────────
+
 
 def _escolher_formato(parent: QWidget) -> tuple[str, bool]:
     """Diálogo simples para escolher formato de exportação."""
@@ -205,6 +207,7 @@ def _escolher_formato(parent: QWidget) -> tuple[str, bool]:
 
 
 # ── Widget principal ──────────────────────────────────────────────────────────
+
 
 class SessionHistoryWidget(QWidget):
     """Aba de histórico: busca FTS5, lista unificada batch+realtime, re-export."""
@@ -248,6 +251,7 @@ class SessionHistoryWidget(QWidget):
 
         # Garante cleanup quando a aplicação encerrar (funciona mesmo sem closeEvent)
         from PySide6.QtWidgets import QApplication
+
         app = QApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self._cleanup_thread)
@@ -272,7 +276,7 @@ class SessionHistoryWidget(QWidget):
         btn_buscar = QPushButton("Buscar")
         btn_buscar.clicked.connect(self._ao_buscar)
         btn_atualizar = QPushButton("🔄  Atualizar")
-        btn_atualizar.clicked.connect(self._ao_atualizar)
+        btn_atualizar.clicked.connect(self.refresh)
         barra.addWidget(self._busca, stretch=3)
         barra.addWidget(btn_buscar)
         barra.addWidget(btn_atualizar)
@@ -288,10 +292,11 @@ class SessionHistoryWidget(QWidget):
         self._tabela.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self._tabela.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
         self._tabela.setAlternatingRowColors(True)
-        self._tabela.horizontalHeader().setSectionResizeMode(
-            0, QHeaderView.ResizeMode.Stretch
-        )
+        self._tabela.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self._tabela.horizontalHeader().setStretchLastSection(False)
+        self._tabela.setColumnWidth(2, 158)
+        self._tabela.setColumnWidth(5, 180)
+        self._tabela.verticalHeader().setDefaultSectionSize(36)
         self._tabela.doubleClicked.connect(self._ao_duplo_clique)
         self._tabela.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tabela.customContextMenuRequested.connect(self._ao_menu_contexto)
@@ -304,9 +309,7 @@ class SessionHistoryWidget(QWidget):
         seg_w = QWidget()
         lay_det = QVBoxLayout(seg_w)
         lay_det.setContentsMargins(4, 4, 4, 4)
-        self._lbl_titulo = QLabel(
-            "Dê um duplo clique em uma sessão para ver os segmentos."
-        )
+        self._lbl_titulo = QLabel("Dê um duplo clique em uma sessão para ver os segmentos.")
         self._lbl_titulo.setWordWrap(True)
         self._txt_segmentos = QTextEdit()
         self._txt_segmentos.setReadOnly(True)
@@ -314,7 +317,7 @@ class SessionHistoryWidget(QWidget):
         self._txt_segmentos.setPlaceholderText("Segmentos aparecerão aqui…")
 
         btns_det = QHBoxLayout()
-        self._btn_reexportar = QPushButton("💾  Re-exportar…")
+        self._btn_reexportar = QPushButton("💾  Reexportar…")
         self._btn_reexportar.setEnabled(False)
         self._btn_reexportar.clicked.connect(self._ao_reexportar)
         self._btn_excluir = QPushButton("🗑  Excluir Sessão…")
@@ -334,31 +337,17 @@ class SessionHistoryWidget(QWidget):
 
         # ── Aba Insights ──────────────────────────────────────────────────
         self._insights_panel = InsightsPanel()
-        self._insights_panel.generate_requested.connect(
-            self._semantic_worker.generate_insights
-        )
-        self._insights_panel.cancel_requested.connect(
-            self._semantic_worker.cancel_insights
-        )
-        self._insights_panel.check_db_requested.connect(
-            self._semantic_worker.check_insights
-        )
-        self._semantic_worker.insight_progress.connect(
-            self._insights_panel.apply_progress
-        )
-        self._semantic_worker.insights_ready.connect(
-            self._insights_panel.apply_ready
-        )
-        self._semantic_worker.insights_error.connect(
-            self._insights_panel.apply_error
-        )
-        self._semantic_worker.insights_check_result.connect(
-            self._insights_panel.apply_check_result
-        )
+        self._insights_panel.generate_requested.connect(self._semantic_worker.generate_insights)
+        self._insights_panel.cancel_requested.connect(self._semantic_worker.cancel_insights)
+        self._insights_panel.check_db_requested.connect(self._semantic_worker.check_insights)
+        self._semantic_worker.insight_progress.connect(self._insights_panel.apply_progress)
+        self._semantic_worker.insights_ready.connect(self._insights_panel.apply_ready)
+        self._semantic_worker.insights_error.connect(self._insights_panel.apply_error)
+        self._semantic_worker.insights_check_result.connect(self._insights_panel.apply_check_result)
         detail_tabs.addTab(self._insights_panel, "✨  Insights")
 
         splitter.addWidget(detail_tabs)
-        splitter.setSizes([400, 260])
+        splitter.setSizes([220, 300])
         layout.addWidget(splitter, stretch=1)
 
         # Barra de status
@@ -372,7 +361,7 @@ class SessionHistoryWidget(QWidget):
         self._trigger_load(self._busca.text())
 
     @Slot()
-    def _ao_atualizar(self) -> None:
+    def refresh(self) -> None:
         self._trigger_load(self._busca.text())
 
     def _trigger_load(self, search: str) -> None:
@@ -403,16 +392,22 @@ class SessionHistoryWidget(QWidget):
     @Slot(object)
     def _ao_detalhe_carregado(self, detail: SessionDetail) -> None:
         r = detail.row
-        titulo = (
-            Path(r.title).name if r.source_type == "batch" else r.title
-        )
+        titulo = Path(r.title).name if r.source_type == "batch" else r.title
         duracao = ""
         if r.duration_sec:
             mins, secs = divmod(int(r.duration_sec), 60)
             duracao = f" | {mins}:{secs:02d}"
+        tipo = "Arquivo" if r.source_type == "batch" else "Tempo real"
+        estado = {
+            "completed": "concluído",
+            "finished": "finalizada",
+            "cancelled": "cancelado",
+            "failed": "falha",
+            "running": "em andamento",
+        }.get(r.status, r.status)
         self._lbl_titulo.setText(
-            f"<b>{titulo}</b>  •  {r.source_type}  •  "
-            f"{r.provider or '—'}  •  {r.language or '—'}{duracao}  •  {r.status}"
+            f"<b>{escape(titulo)}</b>  •  {tipo}  •  "
+            f"{escape(r.provider or '—')}  •  {escape(r.language or '—')}{duracao}  •  {escape(estado)}"
         )
         linhas: list[str] = []
         for seg in detail.segments:
@@ -450,22 +445,32 @@ class SessionHistoryWidget(QWidget):
         if not dest_dir:
             return
         stem = (
-            Path(row.title).stem
-            if row.source_type == "batch"
-            else row.source_id.replace("-", "_")
+            Path(row.title).stem if row.source_type == "batch" else row.source_id.replace("-", "_")
         )
-        dest = str(Path(dest_dir) / stem)
+        dest = str(Path(dest_dir) / f"{Path(stem).name}.{fmt}")
+        if (
+            Path(dest).exists()
+            and QMessageBox.question(
+                self,
+                "Substituir arquivo?",
+                f"O arquivo {Path(dest).name} já existe. Substituir?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
         self._lbl_status.setText("Exportando…")
         self._reexport_req.emit(row.source_type, row.source_id, fmt, dest)
 
     @Slot(str)
     def _ao_reexport_feito(self, dest: str) -> None:
         path = Path(dest)
-        self._lbl_status.setText(f"✅  Exportado: {path.name}.*")
+        self._lbl_status.setText(f"✅  Exportado: {path.name}")
         QMessageBox.information(
             self,
             "Re-exportação Concluída ✅",
-            f"Arquivo salvo em:\n{path.parent}",
+            f"Arquivo salvo em:\n{path}",
         )
 
     @Slot()
@@ -473,13 +478,11 @@ class SessionHistoryWidget(QWidget):
         if self._current_row is None:
             return
         row = self._current_row
-        titulo = (
-            Path(row.title).name if row.source_type == "batch" else row.title
-        )
+        titulo = Path(row.title).name if row.source_type == "batch" else row.title
         resp = QMessageBox.question(
             self,
             "Confirmar Exclusão",
-            f"Apagar permanentemente a sessão\n\n<b>{titulo}</b>\n\n"
+            f"Apagar permanentemente a sessão\n\n<b>{escape(titulo)}</b>\n\n"
             "Todos os segmentos, palavras e registros associados serão removidos "
             "do banco de dados. <b>Esta ação não pode ser desfeita.</b>",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
@@ -490,14 +493,13 @@ class SessionHistoryWidget(QWidget):
         self._btn_excluir.setEnabled(False)
         self._btn_reexportar.setEnabled(False)
         self._lbl_status.setText("Excluindo sessão…")
+        self._semantic_worker.cancel_insights(row.source_id)
         self._delete_req.emit(row.source_type, row.source_id)
 
     @Slot(str, str)
     def _ao_exclusao_feita(self, source_type: str, source_id: str) -> None:
         self._current_row = None
-        self._lbl_titulo.setText(
-            "Dê um duplo clique em uma sessão para ver os segmentos."
-        )
+        self._lbl_titulo.setText("Dê um duplo clique em uma sessão para ver os segmentos.")
         self._txt_segmentos.clear()
         self._btn_reexportar.setEnabled(False)
         self._btn_excluir.setEnabled(False)
@@ -520,7 +522,7 @@ class SessionHistoryWidget(QWidget):
             return
         menu = QMenu(self)
         act_detalhe = menu.addAction("🔍  Ver segmentos")
-        act_export = menu.addAction("💾  Re-exportar…")
+        act_export = menu.addAction("💾  Reexportar…")
         menu.addSeparator()
         act_excluir = menu.addAction("🗑  Excluir sessão…")
         chosen = menu.exec(self._tabela.viewport().mapToGlobal(pos))

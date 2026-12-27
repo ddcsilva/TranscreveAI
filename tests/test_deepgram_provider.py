@@ -37,15 +37,25 @@ class _FakeConnection:
 
 def test_deepgram_emits_partial_then_final():
     msgs = [
-        {"is_final": False, "start": 0.0, "duration": 1.0,
-         "channel": {"alternatives": [{"transcript": "ola", "confidence": 0.7}]}},
-        {"is_final": True, "start": 0.0, "duration": 1.2,
-         "channel": {"alternatives": [{"transcript": "ola mundo", "confidence": 0.93}]}},
+        {
+            "is_final": False,
+            "start": 0.0,
+            "duration": 1.0,
+            "channel": {"alternatives": [{"transcript": "ola", "confidence": 0.7}]},
+        },
+        {
+            "is_final": True,
+            "start": 0.0,
+            "duration": 1.2,
+            "channel": {"alternatives": [{"transcript": "ola mundo", "confidence": 0.93}]},
+        },
     ]
     events = []
     fake = _FakeConnection(msgs)
     prov = DeepgramRealtimeProvider(
-        session_id="s", on_event=events.append, api_key=None,
+        session_id="s",
+        on_event=events.append,
+        api_key=None,
         client_factory=lambda: fake,
     )
     prov.start()
@@ -63,9 +73,13 @@ def test_deepgram_emits_partial_then_final():
 
 def test_deepgram_requires_key_when_no_factory():
     import pytest
+
     from app.providers.base import ProviderError
+
     prov = DeepgramRealtimeProvider(
-        session_id="s", on_event=lambda e: None, api_key=None,
+        session_id="s",
+        on_event=lambda e: None,
+        api_key=None,
     )
     with pytest.raises(ProviderError):
         prov.start()

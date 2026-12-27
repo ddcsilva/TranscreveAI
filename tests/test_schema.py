@@ -1,6 +1,8 @@
-"""Testes de schema v4: FTS5, triggers, session_summaries, tabelas AI."""
+"""Testes de schema v5: FTS5, triggers, session_summaries, tabelas AI."""
+
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -9,14 +11,14 @@ from app.database.connection import get_connection
 from app.database.schema import SCHEMA_VERSION
 
 
-def test_schema_version_is_3() -> None:
-    assert SCHEMA_VERSION == 4
+def test_schema_version_is_5() -> None:
+    assert SCHEMA_VERSION == 5
 
 
-def test_schema_creates_version_3(tmp_db_path: Path) -> None:
+def test_schema_creates_version_5(tmp_db_path: Path) -> None:
     conn = get_connection(tmp_db_path)
     row = conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()
-    assert row["value"] == "4"
+    assert row["value"] == "5"
     conn.close()
 
 
@@ -44,10 +46,8 @@ def test_session_summaries_table_exists(tmp_db_path: Path) -> None:
 
 def test_session_summaries_unique_constraint(tmp_db_path: Path) -> None:
     conn = get_connection(tmp_db_path)
-    conn.execute(
-        "INSERT INTO session_summaries(source_type, source_id) VALUES ('batch','job-1')"
-    )
-    with pytest.raises(Exception):
+    conn.execute("INSERT INTO session_summaries(source_type, source_id) VALUES ('batch','job-1')")
+    with pytest.raises(sqlite3.IntegrityError):
         conn.execute(
             "INSERT INTO session_summaries(source_type, source_id) VALUES ('batch','job-1')"
         )
@@ -56,7 +56,6 @@ def test_session_summaries_unique_constraint(tmp_db_path: Path) -> None:
 
 def test_fts5_triggers_on_insert(tmp_db_path: Path, sample_result) -> None:
     """Segmentos inseridos via trigger devem aparecer no FTS5."""
-    from app.core.events import JobStatus
     from app.database.repositories import (
         JobRepository,
         MediaRepository,
@@ -92,12 +91,14 @@ def test_fts5_triggers_on_delete(tmp_db_path: Path, sample_result) -> None:
     SegmentRepository(conn).save_result(job_id, sample_result)
 
     # Confirma que está indexado
-    assert conn.execute(
-        "SELECT COUNT(*) AS c FROM segments_fts WHERE segments_fts MATCH 'mundo'"
-    ).fetchone()["c"] >= 1
+    assert (
+        conn.execute(
+            "SELECT COUNT(*) AS c FROM segments_fts WHERE segments_fts MATCH 'mundo'"
+        ).fetchone()["c"]
+        >= 1
+    )
 
     # Re-salva com segmentos vazios (efetivamente deleta os anteriores)
-    from app.transcription.schemas import TranscriptionResult
 
     empty = sample_result.model_copy(update={"segments": [], "speakers": []})
     SegmentRepository(conn).save_result(job_id, empty)
@@ -148,7 +149,7 @@ def test_migration_v2_to_v3_backfills_fts(tmp_db_path: Path, sample_result) -> N
     # Abre com get_connection — deve migrar para v4 e popular FTS
     conn = get_connection(tmp_db_path)
     version = conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()["value"]
-    assert version == "4"
+    assert version == "5"
 
     hits = conn.execute(
         "SELECT rowid FROM segments_fts WHERE segments_fts MATCH 'legado'"

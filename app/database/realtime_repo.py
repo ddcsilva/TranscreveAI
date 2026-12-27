@@ -1,8 +1,9 @@
 """Repositorio leve para sessoes realtime."""
+
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from app.core.events import SegmentEvent
 
@@ -13,7 +14,7 @@ class RealtimeRepository:
 
     @staticmethod
     def _now() -> str:
-        return datetime.now(timezone.utc).isoformat()
+        return datetime.now(UTC).isoformat()
 
     def start_session(
         self,

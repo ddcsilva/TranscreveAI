@@ -1,4 +1,5 @@
 """Template de prompt para mesclar múltiplos resumos parciais em um intermediário."""
+
 from __future__ import annotations
 
 
@@ -14,9 +15,7 @@ def build_merge_prompt(summaries: list[str]) -> str:
     if not summaries:
         raise ValueError("summaries não pode ser vazia")
 
-    numbered = "\n\n".join(
-        f"[Parte {i + 1}]\n{s.strip()}" for i, s in enumerate(summaries)
-    )
+    numbered = "\n\n".join(f"[Parte {i + 1}]\n{s.strip()}" for i, s in enumerate(summaries))
 
     return (
         "Você é analista de conteúdo especializado em consolidação de resumos em português brasileiro.\n\n"

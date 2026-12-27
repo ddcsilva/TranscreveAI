@@ -1,13 +1,14 @@
 """Eventos tipados emitidos pelo pipeline (UI consome via signals)."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Literal
 
 
-class JobStatus(str, Enum):
+class JobStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -35,7 +36,7 @@ class ProgressEvent:
     stage: PipelineStage
     progress: float  # 0.0 a 1.0
     message: str = ""
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +44,7 @@ class LogEvent:
     job_id: str | None
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
     message: str
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,7 +76,7 @@ class JobStatusEvent:
     job_id: str
     status: JobStatus
     error: str | None = None
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 # ── Semantic / Insights events ───────────────────────────────────────────────
@@ -85,8 +86,8 @@ InsightStage = Literal[
     "summarizing_chunks",
     "merging",
     "finalizing",
-    "extracting_topics",       # Fase 3
-    "extracting_highlights",   # Fase 3
+    "extracting_topics",  # Fase 3
+    "extracting_highlights",  # Fase 3
     "done",
 ]
 
@@ -100,7 +101,7 @@ class InsightProgressEvent:
     stage: InsightStage
     progress: float  # 0.0 a 1.0
     message: str = ""
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,4 +110,4 @@ class InsightsReadyEvent:
 
     session_id: str
     source_type: Literal["batch", "realtime"]
-    timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    timestamp: datetime = field(default_factory=lambda: datetime.now(UTC))

@@ -3,14 +3,15 @@
 Cada perfil resolve para um conjunto de parametros (provider, modelo, compute_type, janela)
 para evitar que a UI precise expor todos os botoes possiveis de uma vez.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Literal
 
 
-class Profile(str, Enum):
+class Profile(StrEnum):
     ECONOMY = "economy"
     BALANCED = "balanced"
     ULTRA_REALTIME = "ultra_realtime"
@@ -55,15 +56,15 @@ _PROFILES: dict[Profile, ProfileConfig] = {
     Profile.BALANCED: ProfileConfig(
         profile=Profile.BALANCED,
         provider="local",
-        model="distil-large-v3",
+        model="turbo",
         compute_type="float16",
-        device="cuda",
+        device="auto",
         chunk_seconds=1.5,
         overlap_seconds=0.3,
         vad_enabled=True,
         allow_cloud=False,
-        label="Balanced (RTX, distil-large-v3) - padrao",
-        description="Padrao recomendado para RTX 4050. Baixa latencia, alta qualidade local.",
+        label="Balanced (RTX, turbo) - padrao",
+        description="Modelo multilíngue local. GPU recomendada.",
     ),
     Profile.ULTRA_REALTIME: ProfileConfig(
         profile=Profile.ULTRA_REALTIME,
@@ -83,7 +84,7 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         provider="local",
         model="large-v3",
         compute_type="float16",
-        device="cuda",
+        device="auto",
         chunk_seconds=3.0,
         overlap_seconds=0.5,
         vad_enabled=True,
@@ -94,7 +95,7 @@ _PROFILES: dict[Profile, ProfileConfig] = {
     Profile.OFFLINE_SAFE: ProfileConfig(
         profile=Profile.OFFLINE_SAFE,
         provider="local",
-        model="distil-large-v3",
+        model="turbo",
         compute_type="float16",
         device="auto",
         chunk_seconds=1.5,

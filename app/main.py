@@ -1,4 +1,5 @@
 """Entry point da aplicacao desktop."""
+
 from __future__ import annotations
 
 import sys

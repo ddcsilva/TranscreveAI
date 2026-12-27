@@ -1,4 +1,5 @@
 """Buffer circular de audio para streaming em tempo real."""
+
 from __future__ import annotations
 
 import threading

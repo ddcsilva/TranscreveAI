@@ -1,4 +1,5 @@
 """Deteccao de runtime (CUDA, FFmpeg) e resolucao de device/compute_type."""
+
 from __future__ import annotations
 
 import shutil
@@ -77,6 +78,8 @@ def resolve_compute_type(preferred: str, device: str) -> str:
     GPU: float16 (default). int8_float16 economiza VRAM.
     CPU: int8 (default).
     """
+    if device == "cpu" and preferred in {"float16", "int8_float16", "bfloat16"}:
+        return "int8"
     if preferred != "auto":
         return preferred
     return "float16" if device == "cuda" else "int8"

@@ -1,4 +1,5 @@
 """Testes de SessionService: list, FTS5, detail, reexport."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,10 +14,9 @@ from app.database.repositories import (
     SegmentRepository,
 )
 from app.database.session_service import SessionDetail, SessionRow, SessionService
-from app.transcription.schemas import Segment, TranscriptionResult
-
 
 # ── Fixture de banco populado ─────────────────────────────────────────────────
+
 
 @pytest.fixture()
 def populated_db(tmp_db_path: Path, sample_result) -> Path:
@@ -49,6 +49,7 @@ def populated_db(tmp_db_path: Path, sample_result) -> Path:
 
 # ── Testes de list_sessions ───────────────────────────────────────────────────
 
+
 def test_list_sessions_returns_both_types(populated_db: Path) -> None:
     svc = SessionService(populated_db)
     rows = svc.list_sessions()
@@ -72,6 +73,7 @@ def test_list_sessions_empty_on_new_db(tmp_db_path: Path) -> None:
 
 
 # ── Testes de busca FTS5 ──────────────────────────────────────────────────────
+
 
 def test_fts5_search_batch(populated_db: Path) -> None:
     svc = SessionService(populated_db)
@@ -100,6 +102,7 @@ def test_fts5_search_empty_string_returns_all(populated_db: Path) -> None:
 
 # ── Testes de get_session_detail ──────────────────────────────────────────────
 
+
 def test_get_detail_batch(populated_db: Path) -> None:
     svc = SessionService(populated_db)
     detail = svc.get_session_detail("batch", "job-svc-001")
@@ -125,6 +128,7 @@ def test_get_detail_not_found_raises(populated_db: Path) -> None:
 
 
 # ── Testes de reexport ────────────────────────────────────────────────────────
+
 
 def test_reexport_batch_txt(populated_db: Path, tmp_path: Path) -> None:
     svc = SessionService(populated_db)
@@ -164,6 +168,7 @@ def test_session_row_fields(populated_db: Path) -> None:
 
 
 # ── Testes de delete_session ──────────────────────────────────────────────────
+
 
 def test_delete_batch_session(populated_db: Path) -> None:
     svc = SessionService(populated_db)
@@ -268,3 +273,68 @@ def test_delete_batch_keeps_media_if_shared(populated_db: Path, sample_result) -
     ).fetchone()["c"]
     conn.close()
     assert count == 1  # ainda referenciado por job-svc-002
+
+
+def test_history_restores_words_and_speakers(populated_db, sample_result):
+    svc = SessionService(populated_db)
+    assert svc.build_result("batch", "job-svc-001") == sample_result
+    rt = svc.build_result("realtime", "rt-svc-001")
+    assert rt.params.model == "distil-large-v3"
+    assert rt.segments[0].text == "segmento realtime teste"
+
+
+def test_legacy_job_without_metadata(populated_db):
+    conn = get_connection(populated_db)
+    conn.execute("DELETE FROM result_metadata")
+    result = SessionService(populated_db).build_result("batch", "job-svc-001")
+    assert result.params.model == "small"
+    assert result.segments[0].words[0].text == "Ola,"
+    assert result.speakers == ["SPEAKER_00", "SPEAKER_01"]
+
+
+def test_delete_clears_only_matching_insights(populated_db):
+    conn = get_connection(populated_db)
+    for source in ("batch", "realtime"):
+        conn.execute(
+            "INSERT INTO ai_topics(id,session_id,source_type,topic,relevance) VALUES (?, 'job-svc-001', ?, 'teste', 1)",
+            (source, source),
+        )
+    svc = SessionService(populated_db)
+    with pytest.raises(ValueError):
+        svc.delete_session("wrong", "rt-svc-001")
+    assert svc.get_session_detail("realtime", "rt-svc-001").segments
+    svc.delete_session("batch", "job-svc-001")
+    assert [r[0] for r in conn.execute("SELECT source_type FROM ai_topics")] == ["realtime"]
+    assert not conn.execute("SELECT 1 FROM result_metadata").fetchall()
+
+
+@pytest.mark.asyncio
+async def test_insights_from_saved_transcript(populated_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.core import config
+    from app.repositories.ai_repository import AIRepository
+    from app.workers.semantic_worker import SemanticWorker
+
+    settings = config.Settings(_env_file=None, data_dir=populated_db.parent)
+    monkeypatch.setattr(config, "_settings", settings)
+    monkeypatch.setattr(config.Settings, "database_path", property(lambda self: populated_db))
+    llm = AsyncMock()
+    llm.is_available.return_value = True
+    llm.chat.side_effect = [
+        "Resumo do trecho",
+        "Resumo final",
+        '[{"topic":"Exemplo","relevance":0.9}]',
+        '[{"content":"Saudação","importance":0.8}]',
+    ]
+    monkeypatch.setattr("app.llm.factory.create_llm_provider", lambda _: llm)
+    worker = SemanticWorker()
+    try:
+        await worker._run_pipeline("job-svc-001", "batch")
+        repo = AIRepository(get_connection(populated_db))
+        assert repo.get_final_summary("job-svc-001") == "Resumo final"
+        assert repo.get_topics("job-svc-001")[0]["topic"] == "Exemplo"
+        assert repo.get_highlights("job-svc-001")[0]["content"] == "Saudação"
+        llm.close.assert_awaited_once()
+    finally:
+        worker.stop()

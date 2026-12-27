@@ -1,4 +1,5 @@
 """Cache singleton de WhisperModel (carregar e caro)."""
+
 from __future__ import annotations
 
 import threading

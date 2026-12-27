@@ -1,4 +1,5 @@
 """Extração de highlights (momentos importantes) a partir dos chunks de uma sessão."""
+
 from __future__ import annotations
 
 import asyncio

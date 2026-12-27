@@ -3,6 +3,7 @@
 Mantemos a abstracao explicita para permitir trocar para silero-vad standalone no futuro
 sem alterar o pipeline.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass

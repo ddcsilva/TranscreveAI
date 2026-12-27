@@ -1,4 +1,5 @@
 """Cliente Google Gemini (via SDK google-genai). Implementa LLMProvider."""
+
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +11,7 @@ from app.core.logging import get_logger
 log = get_logger(__name__)
 
 _RETRY_BASE_SEC = 1.0
-_DEFAULT_MODEL = "gemini-2.5-flash-preview-05-20"
+_DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
 
 class GeminiError(Exception):
@@ -31,7 +32,7 @@ class GeminiClient:
     api_key:
         Chave de API obtida em https://aistudio.google.com/app/apikey.
     model:
-        Modelo padrão (ex.: ``gemini-2.5-flash-preview-05-20``).
+        Modelo padrão (ex.: ``gemini-3.1-flash-lite``).
     timeout:
         Timeout em segundos para chamadas (aplicado via ``http_options``).
     max_retries:
@@ -63,7 +64,7 @@ class GeminiClient:
             from google.genai import types as genai_types  # type: ignore[import-not-found]
         except ImportError as exc:
             raise GeminiError(
-                "SDK google-genai não instalado. Instale com: pip install 'google-genai>=1.0,<2.0'"
+                "SDK google-genai não instalado. Instale com: pip install '.[ai]'"
             ) from exc
 
         # http_options.timeout aceita milissegundos no SDK.
@@ -94,11 +95,11 @@ class GeminiClient:
             if aio is not None and hasattr(aio, "aclose"):
                 await aio.aclose()
         except Exception as exc:  # noqa: BLE001
-            log.debug("gemini.close.error", error=str(exc))
+            log.debug("gemini.close.error", error=type(exc).__name__)
         finally:
             self._client = None
 
-    async def __aenter__(self) -> "GeminiClient":
+    async def __aenter__(self) -> GeminiClient:
         await self._get_client()
         return self
 
@@ -116,7 +117,6 @@ class GeminiClient:
         client = await self._get_client()
         log.debug("gemini.chat.start", model=m, prompt_chars=len(prompt))
 
-        last_exc: Exception | None = None
         for attempt in range(self._max_retries):
             try:
                 resp = await client.aio.models.generate_content(
@@ -128,25 +128,22 @@ class GeminiClient:
                 return text
             except Exception as exc:  # noqa: BLE001
                 if not _is_retryable(exc) or attempt == self._max_retries - 1:
-                    raise GeminiError(f"Gemini API error: {exc}") from exc
-                last_exc = exc
+                    raise GeminiError(
+                        "Erro na API Gemini. Verifique a chave, o modelo e a cota."
+                    ) from exc
                 wait = _RETRY_BASE_SEC * (2**attempt)
                 log.warning(
                     "gemini.chat.retry",
                     attempt=attempt + 1,
                     max=self._max_retries,
                     wait_sec=wait,
-                    error=str(exc),
+                    error=type(exc).__name__,
                 )
                 await asyncio.sleep(wait)
 
-        raise GeminiError(
-            f"Gemini inacessível após {self._max_retries} tentativas: {last_exc}"
-        ) from last_exc
+        raise GeminiError(f"Gemini inacessível após {self._max_retries} tentativas")
 
-    async def chat_stream(
-        self, prompt: str, *, model: str | None = None
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, prompt: str, *, model: str | None = None) -> AsyncIterator[str]:
         """Streaming de tokens via ``generate_content_stream``."""
         m = model or self.model
         client = await self._get_client()
@@ -158,7 +155,7 @@ class GeminiClient:
                 contents=prompt,
             )
         except Exception as exc:  # noqa: BLE001
-            raise GeminiError(f"Gemini stream error: {exc}") from exc
+            raise GeminiError("Erro no streaming do Gemini.") from exc
 
         async for chunk in stream:
             text = getattr(chunk, "text", None)
@@ -187,6 +184,4 @@ def _is_retryable(exc: BaseException) -> bool:
     if code in (429, 500, 502, 503, 504):
         return True
     status = getattr(exc, "status_code", None)
-    if status in (429, 500, 502, 503, 504):
-        return True
-    return False
+    return status in (429, 500, 502, 503, 504)

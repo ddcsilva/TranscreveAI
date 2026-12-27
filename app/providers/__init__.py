@@ -1,4 +1,5 @@
 """Camada de providers de transcricao (Local, Deepgram, Groq)."""
+
 from app.providers.base import (
     BatchProvider,
     ProviderCapabilities,

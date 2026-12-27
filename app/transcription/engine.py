@@ -1,28 +1,23 @@
 """Engine ASR baseado em faster-whisper. Encapsula chamada e materializacao."""
+
 from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Union
+from typing import Any
 
 import numpy as np
 
 from app.core.logging import get_logger
 from app.transcription.model_manager import get_model_manager
 from app.transcription.schemas import Segment, TranscriptionParams, Word
+from app.transcription.segmentation import VadService
 
 log = get_logger(__name__)
 
-AudioInput = Union[Path, str, np.ndarray]
+AudioInput = Path | str | np.ndarray
 
-# VAD defaults do Silero conservadores (faster-whisper usa 2000ms por padrão)
-_DEFAULT_VAD_PARAMS: dict[str, Any] = {
-    "threshold": 0.5,
-    "min_speech_duration_ms": 250,
-    "min_silence_duration_ms": 2000,  # 500ms é muito agressivo — corta pausas naturais de fala
-    "speech_pad_ms": 400,             # Padding adequado para não clipar início/fim de palavras
-    "max_speech_duration_s": float("inf"),
-}
+_DEFAULT_VAD_PARAMS = VadService().to_fw_parameters() or {}
 
 
 def _resolve_device(device: str) -> str:
@@ -31,6 +26,7 @@ def _resolve_device(device: str) -> str:
         return device
     try:
         import torch
+
         return "cuda" if torch.cuda.is_available() else "cpu"
     except ImportError:
         return "cpu"
@@ -50,9 +46,10 @@ def _resolve_compute_type(device: str, compute_type: str) -> str:
     if device == "cuda":
         try:
             import torch
+
             if not torch.cuda.is_available():
                 return "int8"
-            vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+            vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
             if vram_gb < 8.0:
                 # GPUs com < 8 GB VRAM (ex: RTX 4050 6GB, RTX 3060 6GB):
                 # int8_float16 usa ~metade do VRAM de float16 com qualidade similar.
@@ -128,9 +125,10 @@ class TranscriptionEngine:
 
         # BatchedInferencePipeline: até 8x mais rápido em GPU quando batch_size > 1
         # É drop-in replacement de WhisperModel.transcribe() para o loop de segmentos
-        if self.params.batch_size > 1:
+        if self.params.batch_size > 1 and vad_filter:
             try:
                 from faster_whisper import BatchedInferencePipeline  # import local: opcional
+
                 batched = BatchedInferencePipeline(model=model)
                 segments_iter, info = batched.transcribe(
                     audio_input,
@@ -139,7 +137,7 @@ class TranscriptionEngine:
                     vad_parameters=vad_parameters,
                     **common_kwargs,
                 )
-            except (ImportError, Exception) as e:
+            except (ImportError, TypeError) as e:
                 # Fallback para modo sequencial se BatchedInferencePipeline falhar
                 log.warning("batched_pipeline_unavailable_falling_back", error=str(e))
                 segments_iter, info = model.transcribe(
@@ -195,7 +193,9 @@ def _convert_segment(index: int, raw: Any) -> Segment:
                 start=float(w.start),
                 end=float(w.end),
                 text=str(w.word),
-                probability=float(w.probability) if getattr(w, "probability", None) else None,
+                probability=float(w.probability)
+                if getattr(w, "probability", None) is not None
+                else None,
             )
         )
     return Segment(
@@ -203,7 +203,9 @@ def _convert_segment(index: int, raw: Any) -> Segment:
         start=float(raw.start),
         end=float(raw.end),
         text=str(raw.text).strip(),
-        avg_logprob=float(raw.avg_logprob) if getattr(raw, "avg_logprob", None) is not None else None,
+        avg_logprob=float(raw.avg_logprob)
+        if getattr(raw, "avg_logprob", None) is not None
+        else None,
         no_speech_prob=float(raw.no_speech_prob)
         if getattr(raw, "no_speech_prob", None) is not None
         else None,

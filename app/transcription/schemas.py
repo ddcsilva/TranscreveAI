@@ -1,7 +1,8 @@
 """Modelos de dominio (Pydantic) para transcricao."""
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -51,10 +52,11 @@ class TranscriptionParams(BaseModel):
 
     # --- VAD ---
     vad_enabled: bool = True
+    normalize_loudness: bool = False
 
     # --- Performance ---
     batch_size: int = 8  # >1 ativa BatchedInferencePipeline (GPU recomendado)
-    beam_size: int = 5   # Padrão faster-whisper; openai/whisper usa 1 (pior qualidade)
+    beam_size: int = 5  # Padrão faster-whisper; openai/whisper usa 1 (pior qualidade)
 
     # --- Qualidade de transcrição ---
     # Fallback automático: se temperatura 0.0 produzir saída duvidosa, tenta 0.2, 0.4, etc.
@@ -94,10 +96,10 @@ class TranscriptionParams(BaseModel):
 class TranscriptionQuality(BaseModel):
     """Métricas de qualidade agregadas da transcrição. Opcionais — preenchidas pelo engine."""
 
-    avg_logprob: float | None = None         # Confiança média (quanto mais próximo de 0, melhor)
-    filtered_segments: int = 0               # Segmentos removidos pelo filtro de qualidade
-    vad_speech_ratio: float | None = None    # Proporção de áudio com fala detectada (0-1)
-    language_confidence: float | None = None # Confiança da detecção de idioma (0-1)
+    avg_logprob: float | None = None  # Confiança média (quanto mais próximo de 0, melhor)
+    filtered_segments: int = 0  # Segmentos removidos pelo filtro de qualidade
+    vad_speech_ratio: float | None = None  # Proporção de áudio com fala detectada (0-1)
+    language_confidence: float | None = None  # Confiança da detecção de idioma (0-1)
 
 
 class TranscriptionResult(BaseModel):
@@ -110,7 +112,7 @@ class TranscriptionResult(BaseModel):
     segments: list[Segment] = Field(default_factory=list)
     speakers: list[str] = Field(default_factory=list)
     quality: TranscriptionQuality = Field(default_factory=TranscriptionQuality)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
     @property
     def full_text(self) -> str:

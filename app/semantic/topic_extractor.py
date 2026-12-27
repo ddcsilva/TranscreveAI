@@ -1,4 +1,5 @@
 """Extração de tópicos principais a partir do resumo final de uma sessão."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -30,14 +31,14 @@ def _build_topics_prompt(summary: str) -> str:
         f"{summary.strip()}\n"
         "---\n\n"
         "Extraia os tópicos CONCRETOS presentes. Responda SOMENTE com JSON:\n"
-        '[\n'
+        "[\n"
         '  {"topic": "<nome específico do tópico>", "relevance": <0.0–1.0>}\n'
-        ']\n\n'
+        "]\n\n"
         "Critérios:\n"
         '- "topic": nome de conceito técnico, processo, decisão, produto, pessoa ou dado real — máx 100 chars\n'
         '- Calibração de "relevance": 0.9–1.0 = tema central recorrente; '
-        '0.7–0.89 = tema secundário relevante; abaixo de 0.7 = mencionado mas não central\n'
-        f'- Entre 3 e {_MAX_TOPICS} tópicos, ordem decrescente de relevância\n'
+        "0.7–0.89 = tema secundário relevante; abaixo de 0.7 = mencionado mas não central\n"
+        f"- Entre 3 e {_MAX_TOPICS} tópicos, ordem decrescente de relevância\n"
         '- PROIBIDO: "Introdução", "Contexto", "Visão Geral", "Apresentação", '
         '"Outros", "Considerações Finais" ou qualquer título genérico\n'
         "- Retorne apenas o array JSON, sem texto antes ou depois"

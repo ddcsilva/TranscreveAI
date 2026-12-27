@@ -1,4 +1,5 @@
 """Testes para AIRepository usando SQLite in-memory."""
+
 from __future__ import annotations
 
 import sqlite3 as _sqlite3
@@ -11,8 +12,8 @@ from app.repositories.ai_repository import AIRepository
 from app.semantic.highlight_extractor import Highlight
 from app.semantic.topic_extractor import Topic
 
-
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
 
 @pytest.fixture()
 def conn() -> _sqlite3.Connection:
@@ -51,6 +52,7 @@ def _make_result(
 
 
 # ── Summaries ─────────────────────────────────────────────────────────────────
+
 
 def test_save_summaries_persists_chunk_and_final(repo: AIRepository) -> None:
     result = _make_result(n_chunks=3)
@@ -91,6 +93,7 @@ def test_get_summaries_filter_by_type(repo: AIRepository) -> None:
 
 # ── Topics ────────────────────────────────────────────────────────────────────
 
+
 def test_save_topics_persists_all(repo: AIRepository) -> None:
     topics = [Topic("AWS", 0.9), Topic("DevOps", 0.7)]
     repo.save_topics("sess-1", "batch", topics)
@@ -115,6 +118,7 @@ def test_save_topics_is_idempotent(repo: AIRepository) -> None:
 
 
 # ── Highlights ────────────────────────────────────────────────────────────────
+
 
 def test_save_highlights_persists_all(repo: AIRepository) -> None:
     hl = [
@@ -143,6 +147,7 @@ def test_save_highlights_is_idempotent(repo: AIRepository) -> None:
 
 
 # ── insights_ready / delete_insights ─────────────────────────────────────────
+
 
 def test_insights_ready_false_when_nothing(repo: AIRepository) -> None:
     assert repo.insights_ready("sess-empty") is False
@@ -173,3 +178,19 @@ def test_delete_insights_removes_all(repo: AIRepository) -> None:
     assert repo.get_final_summary("sess-1") is None
     assert repo.get_topics("sess-1") == []
     assert repo.get_highlights("sess-1") == []
+
+
+def test_insights_rollback_and_deleted_session(repo, conn):
+    conn.execute(
+        "INSERT INTO realtime_sessions(id, profile, provider, status) VALUES ('sess-1', 'economy', 'local', 'finished')"
+    )
+    conn.commit()
+    result = _make_result(source_type="realtime")
+    repo.save_insights(result, [Topic("A", 0.8)], [])
+    result.final_summary = "Substituição"
+    with pytest.raises(_sqlite3.IntegrityError):
+        repo.save_insights(result, [Topic("B", 0.9)], [Highlight("inválido", 1, 0, 0.8)])
+    assert repo.get_final_summary("sess-1") == "Resumo final da sessão."
+    assert repo.get_topics("sess-1")[0]["topic"] == "A"
+    with pytest.raises(ValueError, match="excluída"):
+        repo.save_insights(_make_result("inexistente"), [], [])

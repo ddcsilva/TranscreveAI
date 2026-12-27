@@ -2,6 +2,7 @@
 
 Aceita respostas com texto extra, blocos de código markdown ou JSON puro.
 """
+
 from __future__ import annotations
 
 import json

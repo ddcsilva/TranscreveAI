@@ -1,4 +1,5 @@
 """Cliente HTTP assíncrono para Ollama (instância local)."""
+
 from __future__ import annotations
 
 import asyncio
@@ -66,6 +67,7 @@ class OllamaClient:
         async with self._client_lock:
             if self._client is None:
                 self._client = httpx.AsyncClient(
+                    trust_env=False,
                     timeout=self._timeout,
                     limits=httpx.Limits(
                         max_connections=10,
@@ -82,7 +84,7 @@ class OllamaClient:
             finally:
                 self._client = None
 
-    async def __aenter__(self) -> "OllamaClient":
+    async def __aenter__(self) -> OllamaClient:
         await self._get_client()
         return self
 
@@ -126,17 +128,13 @@ class OllamaClient:
                 )
                 await asyncio.sleep(wait)
             except httpx.HTTPStatusError as exc:
-                raise OllamaError(
-                    f"Ollama HTTP {exc.response.status_code}: {exc.response.text[:200]}"
-                ) from exc
+                raise OllamaError(f"Ollama HTTP {exc.response.status_code}") from exc
 
         raise OllamaError(
             f"Ollama inacessível após {self._max_retries} tentativas: {last_exc}"
         ) from last_exc
 
-    async def chat_stream(
-        self, prompt: str, *, model: str | None = None
-    ) -> AsyncIterator[str]:
+    async def chat_stream(self, prompt: str, *, model: str | None = None) -> AsyncIterator[str]:
         """Completa um prompt com streaming. Faz yield de cada token recebido.
 
         Não possui retry — streaming parcial não é seguro de repetir.
@@ -146,9 +144,7 @@ class OllamaClient:
         log.debug("ollama.stream.start", model=m)
 
         client = await self._get_client()
-        async with client.stream(
-            "POST", f"{self._base_url}/api/generate", json=payload
-        ) as resp:
+        async with client.stream("POST", f"{self._base_url}/api/generate", json=payload) as resp:
             resp.raise_for_status()
             async for raw_line in resp.aiter_lines():
                 if not raw_line:

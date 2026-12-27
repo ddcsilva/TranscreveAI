@@ -1,10 +1,10 @@
 from app.settings.profiles import Profile, all_profiles, get_profile
 
 
-def test_balanced_is_local_distil_v3():
+def test_balanced_is_local_turbo():
     cfg = get_profile(Profile.BALANCED)
     assert cfg.provider == "local"
-    assert cfg.model == "distil-large-v3"
+    assert cfg.model == "turbo"
     assert cfg.compute_type == "float16"
     assert cfg.allow_cloud is False
     assert 0.5 <= cfg.chunk_seconds <= 3.0

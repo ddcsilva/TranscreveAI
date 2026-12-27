@@ -4,9 +4,14 @@ from app.realtime.stabilizer import TranscriptStabilizer
 
 def _make(idx: int, text: str, *, is_final: bool = False, start: float = 0.0, end: float = 1.0):
     return TranscriptEvent(
-        session_id="s", provider="local", index=idx,
-        start=start, end=end, text=text,
-        is_partial=not is_final, is_final=is_final,
+        session_id="s",
+        provider="local",
+        index=idx,
+        start=start,
+        end=end,
+        text=text,
+        is_partial=not is_final,
+        is_final=is_final,
     )
 
 

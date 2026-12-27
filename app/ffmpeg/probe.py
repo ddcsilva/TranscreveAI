@@ -1,4 +1,5 @@
 """ffprobe: extrai metadados de midia."""
+
 from __future__ import annotations
 
 import json
@@ -16,7 +17,7 @@ log = get_logger(__name__)
 def probe(media_path: Path | str) -> MediaInfo:
     """Roda ffprobe e retorna MediaInfo. Lanca FFmpegError em falha."""
     path = Path(media_path)
-    if not path.exists():
+    if not path.is_file():
         raise FFmpegError(f"Arquivo nao encontrado: {path}")
 
     ffprobe = _require("ffprobe")
@@ -28,10 +29,14 @@ def probe(media_path: Path | str) -> MediaInfo:
         "json",
         "-show_format",
         "-show_streams",
-        str(path),
+        "-protocol_whitelist",
+        "file",
+        str(path.resolve()),
     ]
     try:
-        out = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=60)
+        out = subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", check=True, timeout=60
+        )
     except subprocess.CalledProcessError as e:
         raise FFmpegError(f"ffprobe falhou: {e.stderr}") from e
 

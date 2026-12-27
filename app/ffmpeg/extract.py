@@ -1,4 +1,5 @@
 """Extrai audio mono 16 kHz PCM (WAV) - formato canonico para Whisper/Silero."""
+
 from __future__ import annotations
 
 import subprocess
@@ -36,7 +37,7 @@ def extract_to_wav(
     """
     inp = Path(input_path)
     out = Path(output_path)
-    if not inp.exists():
+    if not inp.is_file():
         raise FFmpegError(f"Arquivo de entrada nao existe: {inp}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -48,8 +49,11 @@ def extract_to_wav(
     cmd = [
         ffmpeg,
         "-y" if overwrite else "-n",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file",
         "-i",
-        str(inp),
+        str(inp.resolve()),
         "-vn",
         "-ac",
         str(channels),
@@ -64,7 +68,9 @@ def extract_to_wav(
     ]
     log.info("ffmpeg_extract_start", input=str(inp), output=str(out), normalize=normalize_loudness)
     try:
-        subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=timeout_sec)
+        subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", check=True, timeout=timeout_sec
+        )
     except subprocess.TimeoutExpired as e:
         raise FFmpegError(
             f"ffmpeg excedeu timeout de {timeout_sec}s na extracao de '{inp.name}'"

@@ -1,8 +1,10 @@
 """ProviderManager: seleciona e instancia providers a partir de um perfil."""
+
 from __future__ import annotations
 
 from app.core.config import Settings
 from app.core.logging import get_logger
+from app.core.runtime import resolve_device
 from app.providers.base import EventCallback, ProviderError, RealtimeProvider
 from app.providers.local import LocalRealtimeProvider
 from app.settings.profiles import Profile, ProfileConfig, get_profile
@@ -42,11 +44,16 @@ class ProviderManager:
                 "Defina TRANSCREVEAI_ALLOW_CLOUD=true no .env para habilitar."
             )
         if cfg.provider == "local":
-            params = params_override or TranscriptionParams(
-                model=cfg.model,
-                device="cpu" if cfg.device == "cpu" else "cuda",
-                compute_type=cfg.compute_type,
-                language=self._settings.language,
+            base = params_override or TranscriptionParams(language=self._settings.language)
+            device = resolve_device(base.device if params_override else self._settings.device)
+            params = base.model_copy(
+                update={
+                    "model": cfg.model,
+                    "device": device,
+                    "compute_type": "int8" if device == "cpu" else cfg.compute_type,
+                    "vad_enabled": cfg.vad_enabled,
+                    "batch_size": 1,
+                }
             )
             return (
                 LocalRealtimeProvider(
@@ -67,7 +74,10 @@ class ProviderManager:
                     on_event=on_event,
                     api_key=self._settings.deepgram_api_key,
                     model=cfg.model,
-                    language=self._settings.language or "pt-BR",
+                    language=(
+                        params_override.language if params_override else self._settings.language
+                    )
+                    or "pt-BR",
                 ),
                 cfg,
             )

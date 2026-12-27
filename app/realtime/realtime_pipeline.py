@@ -4,6 +4,7 @@ Compatibilidade: a API `RealtimePipeline(params, on_segment, source, device, win
 foi preservada. Quando `profile` e fornecido, o provider e resolvido via `ProviderManager`;
 caso contrario, usa LocalRealtimeProvider com `params`.
 """
+
 from __future__ import annotations
 
 import threading
@@ -13,7 +14,7 @@ from collections.abc import Callable
 from app.core.config import get_settings
 from app.core.events import SegmentEvent
 from app.core.logging import get_logger
-from app.providers.base import RealtimeProvider, TranscriptEvent
+from app.providers.base import RealtimeProvider
 from app.providers.local import LocalRealtimeProvider
 from app.providers.manager import ProviderManager
 from app.realtime.stabilizer import TranscriptStabilizer
@@ -113,7 +114,11 @@ class RealtimePipeline:
                 )
             except Exception as e:  # noqa: BLE001
                 log.warning("rt_session_persist_failed", error=str(e))
-        self._capture.start()
+        try:
+            self._capture.start()
+        except Exception:
+            self.stop(status="failed")
+            raise
         log.info(
             "realtime_started",
             source=self.source,
@@ -121,11 +126,13 @@ class RealtimePipeline:
             session=self.session_id,
         )
 
-    def stop(self) -> None:
+    def stop(self, status: str = "finished") -> None:
         self._stop.set()
         if self._capture is not None:
             try:
                 self._capture.stop()
+            except Exception as exc:
+                log.warning("capture_stop_error", error=str(exc))
             finally:
                 self._capture = None
         try:
@@ -134,7 +141,7 @@ class RealtimePipeline:
             log.warning("provider_stop_error", error=str(e))
         if self._repository is not None:
             try:
-                self._repository.finish_session(self.session_id)
+                self._repository.finish_session(self.session_id, status=status)
             except Exception:  # noqa: BLE001
-                pass
+                log.warning("rt_session_finish_failed")
         log.info("realtime_stopped", session=self.session_id)

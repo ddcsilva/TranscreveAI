@@ -1,13 +1,14 @@
 """Testes unitários para SemanticChunker e SemanticChunk."""
+
 from __future__ import annotations
 
 import pytest
 
-from app.chunking.chunker import SemanticChunk, SemanticChunker, _estimate_tokens
+from app.chunking.chunker import SemanticChunker, _estimate_tokens
 from app.transcription.schemas import MediaInfo, Segment, TranscriptionParams, TranscriptionResult
 
-
 # ── Helpers ──────────────────────────────────────────────────────────────────
+
 
 def _make_result(texts: list[str], duration_per: float = 5.0) -> TranscriptionResult:
     """Cria um TranscriptionResult com segmentos artificiais."""
@@ -32,13 +33,15 @@ SESSION_ID = "test-session-abc123"
 
 # ── _estimate_tokens ──────────────────────────────────────────────────────────
 
+
 def test_estimate_tokens_basic() -> None:
-    assert _estimate_tokens("abcd") == 1      # 4 chars → 1 token
+    assert _estimate_tokens("abcd") == 1  # 4 chars → 1 token
     assert _estimate_tokens("a" * 400) == 100  # 400 chars → 100 tokens
-    assert _estimate_tokens("") == 1           # mínimo 1
+    assert _estimate_tokens("") == 1  # mínimo 1
 
 
 # ── SemanticChunker — casos de borda ─────────────────────────────────────────
+
 
 def test_empty_result_returns_no_chunks() -> None:
     chunker = SemanticChunker()
@@ -64,6 +67,7 @@ def test_single_segment_one_chunk() -> None:
 
 # ── SemanticChunker — formato de chunk_id ────────────────────────────────────
 
+
 def test_chunk_ids_are_sequential() -> None:
     texts = ["x " * 400] * 10  # ~200 tokens cada
     chunker = SemanticChunker(target_tokens=300, max_tokens=500, overlap_tokens=75)
@@ -74,6 +78,7 @@ def test_chunk_ids_are_sequential() -> None:
 
 
 # ── SemanticChunker — nenhum segmento perdido ────────────────────────────────
+
 
 def test_no_segment_lost() -> None:
     """Todo índice de segmento deve aparecer em pelo menos um chunk."""
@@ -91,6 +96,7 @@ def test_no_segment_lost() -> None:
 
 
 # ── SemanticChunker — nenhum chunk excede max_tokens ─────────────────────────
+
 
 def test_no_chunk_exceeds_max_tokens() -> None:
     """token_count de cada chunk não deve ultrapassar max_tokens + 1 segmento de tolerância."""
@@ -111,6 +117,7 @@ def test_no_chunk_exceeds_max_tokens() -> None:
 
 # ── SemanticChunker — overlap entre chunks consecutivos ──────────────────────
 
+
 def test_overlap_between_consecutive_chunks() -> None:
     """Chunks consecutivos devem compartilhar pelo menos um segmento (overlap)."""
     texts = ["palavra " * 50] * 15  # ~100 tokens cada
@@ -119,15 +126,14 @@ def test_overlap_between_consecutive_chunks() -> None:
     chunks = chunker.chunk(result, SESSION_ID)
 
     assert len(chunks) >= 2, "Precisa de pelo menos 2 chunks para testar overlap"
-    for prev, curr in zip(chunks, chunks[1:]):
+    for prev, curr in zip(chunks, chunks[1:], strict=False):
         prev_set = set(prev.segment_indices)
         curr_set = set(curr.segment_indices)
-        assert prev_set & curr_set, (
-            f"Sem overlap entre {prev.chunk_id} e {curr.chunk_id}"
-        )
+        assert prev_set & curr_set, f"Sem overlap entre {prev.chunk_id} e {curr.chunk_id}"
 
 
 # ── SemanticChunker — timestamps ─────────────────────────────────────────────
+
 
 def test_timestamps_match_segments() -> None:
     texts = ["abc " * 100] * 5
@@ -146,6 +152,7 @@ def test_timestamps_match_segments() -> None:
 
 
 # ── SemanticChunker — validação de parâmetros ────────────────────────────────
+
 
 def test_invalid_params_target_gte_max_raises() -> None:
     with pytest.raises(ValueError, match="target_tokens"):

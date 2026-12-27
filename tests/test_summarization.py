@@ -1,9 +1,8 @@
 """Testes para prompts, SummarizationPipeline e OllamaSummarizer."""
+
 from __future__ import annotations
 
 import asyncio
-import threading
-from typing import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -18,8 +17,8 @@ from app.prompts.final_summarizer import build_final_prompt
 from app.prompts.merge_summarizer import build_merge_prompt
 from app.transcription.schemas import MediaInfo, Segment, TranscriptionParams, TranscriptionResult
 
-
 # ── Fixtures ──────────────────────────────────────────────────────────────────
+
 
 def _make_chunk(idx: int, session_id: str = "sess", tokens: int = 200) -> SemanticChunk:
     return SemanticChunk(
@@ -58,6 +57,7 @@ def _make_result(n_segments: int = 5) -> TranscriptionResult:
 
 
 # ── Prompts ───────────────────────────────────────────────────────────────────
+
 
 def test_build_chunk_prompt_contains_text() -> None:
     chunk = _make_chunk(0)
@@ -107,6 +107,7 @@ def test_build_final_prompt_empty_raises() -> None:
 
 # ── SemanticJobQueue ──────────────────────────────────────────────────────────
 
+
 def test_semantic_job_queue_submit_and_pop() -> None:
     q = SemanticJobQueue()
     chunks = [_make_chunk(0)]
@@ -142,6 +143,7 @@ def test_semantic_job_queue_closed_raises() -> None:
 
 # ── SummarizationPipeline ─────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_pipeline_single_chunk_returns_result() -> None:
     llm = _make_llm("resumo do trecho")
@@ -157,7 +159,9 @@ async def test_pipeline_single_chunk_returns_result() -> None:
     assert result.model_used == "test-model"
     assert len(result.chunk_summaries) == 1
     assert result.chunk_summaries[0].chunk_id == "chunk_sess_000"
-    assert result.final_summary == "resumo do trecho"  # final usa o merge result passado pelo tree_reduce
+    assert (
+        result.final_summary == "resumo do trecho"
+    )  # final usa o merge result passado pelo tree_reduce
 
 
 @pytest.mark.asyncio
@@ -282,6 +286,7 @@ async def test_pipeline_merge_batching_many_chunks() -> None:
 
 # ── OllamaSummarizer ──────────────────────────────────────────────────────────
 
+
 @pytest.mark.asyncio
 async def test_ollama_summarizer_empty_result_returns_placeholder() -> None:
     llm = _make_llm()
@@ -297,7 +302,7 @@ async def test_ollama_summarizer_returns_final_summary() -> None:
     llm = _make_llm("resumo final da sessão")
     summarizer = OllamaSummarizer(
         llm,
-        target_tokens=100,   # chunks pequenos para forçar múltiplos
+        target_tokens=100,  # chunks pequenos para forçar múltiplos
         max_tokens=200,
         overlap_tokens=25,
     )
@@ -308,6 +313,7 @@ async def test_ollama_summarizer_returns_final_summary() -> None:
 
 
 # ── NoopSummarizer ────────────────────────────────────────────────────────────
+
 
 @pytest.mark.asyncio
 async def test_noop_summarizer_returns_stub_text() -> None:

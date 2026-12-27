@@ -41,3 +41,18 @@ def test_get_and_all(tmp_path: Path) -> None:
     assert q.get(j.id) is j
     assert len(q.all()) == 1
     assert j.status == JobStatus.PENDING
+
+
+def test_closed_queue_and_duplicate_ids():
+    import pytest
+
+    q = JobQueue()
+    params = TranscriptionParams()
+    q.submit("a.wav", params, "one")
+    with pytest.raises(ValueError):
+        q.submit("b.wav", params, "one")
+    q.close()
+    assert q.pop().id == "one"
+    assert q.pop() is None
+    with pytest.raises(RuntimeError):
+        q.submit("c.wav", params)

@@ -1,13 +1,10 @@
 """Wrappers de FFmpeg/ffprobe."""
+
 from __future__ import annotations
 
-import json
 import shutil
-import subprocess
-from pathlib import Path
 
 from app.core.logging import get_logger
-from app.transcription.schemas import MediaInfo
 
 log = get_logger(__name__)
 
