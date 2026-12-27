@@ -101,6 +101,8 @@ class OllamaClient:
         """
         m = model or self.model
         payload = {"model": m, "prompt": prompt, "stream": False}
+        if m.startswith("qwen3:"):
+            payload["think"] = False
         log.debug("ollama.chat.start", model=m, prompt_chars=len(prompt))
 
         client = await self._get_client()
@@ -141,6 +143,8 @@ class OllamaClient:
         """
         m = model or self.model
         payload = {"model": m, "prompt": prompt, "stream": True}
+        if m.startswith("qwen3:"):
+            payload["think"] = False
         log.debug("ollama.stream.start", model=m)
 
         client = await self._get_client()
@@ -156,13 +160,13 @@ class OllamaClient:
                     if chunk.get("done"):
                         break
                 except json.JSONDecodeError:
-                    log.debug("ollama.stream.bad_line", line=raw_line[:80])
+                    log.debug("ollama.stream.bad_line", chars=len(raw_line))
                     continue
 
     async def is_available(self) -> bool:
         """Retorna True se o Ollama está acessível e tem pelo menos um modelo carregado."""
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                 resp = await client.get(f"{self._base_url}/api/tags")
                 resp.raise_for_status()
                 data = resp.json()
@@ -173,7 +177,7 @@ class OllamaClient:
     async def model_available(self, model: str) -> bool:
         """Verifica se um modelo específico está disponível localmente no Ollama."""
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                 resp = await client.get(f"{self._base_url}/api/tags")
                 resp.raise_for_status()
                 data = resp.json()

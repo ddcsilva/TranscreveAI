@@ -70,6 +70,7 @@ class OfflinePipeline:
                         start=seg.start,
                         end=seg.end,
                         text=seg.text,
+                        speaker=seg.speaker,
                     )
                 )
             if is_cancelled is not None and is_cancelled():
@@ -85,12 +86,16 @@ class OfflinePipeline:
             _emit("extracting_audio", 0.10, "extração FFmpeg")
             extract_to_wav(media_path, tmp_wav, normalize_loudness=self.params.normalize_loudness)
             _check_cancel()
-            engine = TranscriptionEngine(self.params)
+            # Os tempos das palavras permitem separar vozes em lotes do Whisper.
+            params = self.params
+            if params.diarize and not params.align_words:
+                params = params.model_copy(update={"align_words": True})
+            engine = TranscriptionEngine(params)
             _emit("transcribing", 0.15, "iniciando faster-whisper")
             segments, info = engine.transcribe(
                 tmp_wav,
                 on_progress=_trans_progress,
-                on_segment=_seg_cb,
+                on_segment=None if self.params.diarize else _seg_cb,
                 is_cancelled=is_cancelled,
             )
             _check_cancel()
@@ -103,8 +108,12 @@ class OfflinePipeline:
                 try:
                     segments, speakers = diarizer.apply(tmp_wav, segments)
                 except Exception as e:  # noqa: BLE001
-                    log.warning("diarization_failed_continuing_without", error=str(e))
+                    log.warning("diarization_failed_continuing_without", error=type(e).__name__)
                     _emit("diarizing", 0.93, "Diarização indisponível. Continuando sem falantes.")
+                for segment in segments:
+                    if not self.params.align_words:
+                        segment.words = []
+                    _seg_cb(segment)
             _check_cancel()
 
         _emit("persisting", 0.97, "montando resultado")

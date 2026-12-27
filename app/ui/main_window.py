@@ -209,7 +209,7 @@ class MainWindow(QMainWindow):
         self.cfg_dispositivo.setToolTip(
             f"GPU detectada: {gpu_d}\n\n"
             "Automático → usa GPU NVIDIA se houver, senão CPU\n"
-            "GPU CUDA   → força GPU; erro se não houver NVIDIA\n"
+            "GPU CUDA   → usa CPU se a GPU não estiver disponível\n"
             "CPU        → sempre funciona, lento para modelos grandes"
         )
         self._atualizar_status_runtime()
@@ -428,7 +428,7 @@ class MainWindow(QMainWindow):
         lbl_lb = QLabel(
             f"✅  {n_lb} dispositivo(s) loopback detectado(s)."
             if n_lb > 0
-            else "❌  Nenhum loopback. Instale: pip install soundcard"
+            else "❌  Loopback indisponível. Verifique o complemento e o dispositivo de saída."
         )
         lbl_lb.setWordWrap(True)
         form.addRow(lbl_lb)
@@ -550,7 +550,7 @@ class MainWindow(QMainWindow):
         self.cfg_dispositivo.setToolTip(
             "GPU detectada: detectando…\n\n"
             "Automático → usa GPU NVIDIA se houver, senão CPU\n"
-            "GPU CUDA   → força GPU; erro se não houver NVIDIA\n"
+            "GPU CUDA   → usa CPU se a GPU não estiver disponível\n"
             "CPU        → sempre funciona, lento para modelos grandes"
         )
         form_hw.addRow("Processador:", self.cfg_dispositivo)
@@ -645,28 +645,22 @@ class MainWindow(QMainWindow):
         caixa_dia = QGroupBox("Diarização de Falantes — Quem Falou o Quê")
         form_dia = QFormLayout(caixa_dia)
         form_dia.setVerticalSpacing(10)
-        self.cfg_diarizacao = QCheckBox(
-            "Ativar diarização (requer pyannote.audio + token HuggingFace)"
-        )
-        self.cfg_diarizacao.setToolTip(
-            "Identifica quem está falando em cada trecho.\n\n"
-            "Requisitos:\n"
-            "  1. pip install .[diarization]\n"
-            "  2. Conta em huggingface.co + aceitar termos pyannote\n"
-            "  3. Adicionar no .env:  HUGGINGFACE_TOKEN=hf_seu_token"
-        )
+        self.cfg_diarizacao = QCheckBox("Identificar falantes localmente (sherpa-onnx)")
+        self.cfg_diarizacao.setToolTip("Atribui um rótulo anônimo a cada falante detectado.")
         form_dia.addRow(self.cfg_diarizacao)
-        nota_hf = QLabel(
-            "ℹ️  Configure <b>HUGGINGFACE_TOKEN</b> no arquivo <code>.env</code> para usar diarização."
+        nota = QLabel(
+            "Requer o complemento diarization. No primeiro uso, o aplicativo baixa "
+            "cerca de 47 MB de modelos públicos. O áudio permanece no computador."
         )
-        nota_hf.setWordWrap(True)
-        nota_hf.setObjectName("noteLabel")
-        form_dia.addRow(nota_hf)
+        nota.setWordWrap(True)
+        nota.setObjectName("noteLabel")
+        form_dia.addRow(nota)
         layout.addWidget(caixa_dia)
 
         # IA — Modelo de Insights
         _LLM_MODELOS = [
             # ── Ollama (local) ────────────────────────────────────────────
+            ("Qwen3 1.7B — local (Ollama)", "ollama", "qwen3:1.7b"),
             ("Qwen3 8B — local (Ollama)", "ollama", "qwen3:8b"),
             ("Qwen3 14B — local (Ollama) ★", "ollama", "qwen3:14b"),
             # ── Google Gemini (cloud) ─────────────────────────────────────
@@ -686,7 +680,7 @@ class MainWindow(QMainWindow):
             self.cfg_llm_modelo.addItem(rotulo, (provider, model_id))
         self.cfg_llm_modelo.setToolTip(
             "Modelo usado para gerar Resumo, Tópicos e Destaques.\n\n"
-            "Qwen3 8B / 14B → IA local via Ollama (sem internet, sem API key)\n"
+            "Qwen3 1.7B / 8B / 14B → IA local via Ollama (sem internet, sem API key)\n"
             "Gemini envia texto ao Google (requer TRANSCREVEAI_ALLOW_CLOUD=true e GEMINI_API_KEY)"
         )
         # Selecionar o modelo atualmente configurado
@@ -1115,8 +1109,9 @@ class MainWindow(QMainWindow):
         # Eventos batch (do worker) seguem para o painel de transcricao.
         # Eventos realtime têm job_id com prefixo "rt-".
         if not ev.job_id.startswith("rt-"):
+            falante = f"{ev.speaker}: " if ev.speaker else ""
             self.painel_transcricao.appendPlainText(
-                f"[{ev.start:.1f}s → {ev.end:.1f}s]  {ev.text.strip()}"
+                f"[{ev.start:.1f}s → {ev.end:.1f}s]  {falante}{ev.text.strip()}"
             )
             return
 

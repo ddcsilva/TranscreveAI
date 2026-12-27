@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from app.core.logging import get_logger
+from app.core.runtime import detect_cuda
 from app.transcription.model_manager import get_model_manager
 from app.transcription.schemas import Segment, TranscriptionParams, Word
 from app.transcription.segmentation import VadService
@@ -24,12 +25,7 @@ def _resolve_device(device: str) -> str:
     """Resolve 'auto' para 'cuda' (se disponível) ou 'cpu'."""
     if device != "auto":
         return device
-    try:
-        import torch
-
-        return "cuda" if torch.cuda.is_available() else "cpu"
-    except ImportError:
-        return "cpu"
+    return "cuda" if detect_cuda()[0] else "cpu"
 
 
 def _resolve_compute_type(device: str, compute_type: str) -> str:

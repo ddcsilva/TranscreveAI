@@ -33,9 +33,8 @@ def test_resolve_device_passthrough_cpu() -> None:
     assert _resolve_device("cpu") == "cpu"
 
 
-def test_resolve_device_auto_no_torch_falls_back_to_cpu() -> None:
-    """Sem torch instalado, 'auto' deve retornar 'cpu' sem exceção."""
-    with patch.dict("sys.modules", {"torch": None}):
+def test_resolve_device_auto_no_cuda_falls_back_to_cpu() -> None:
+    with patch("app.transcription.engine.detect_cuda", return_value=(False, 0, None)):
         result = _resolve_device("auto")
     assert result == "cpu"
 

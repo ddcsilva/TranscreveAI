@@ -42,7 +42,7 @@ def parse_json_array(text: str, *, caller: str = "") -> list[dict]:
         if result is not None:
             return result
 
-    log.warning("json_parse.failed", caller=caller, preview=text[:120])
+    log.warning("json_parse.failed", caller=caller, chars=len(text))
     return []
 
 

@@ -31,6 +31,9 @@ jobs:
           sudo apt-get install -y ffmpeg libportaudio2 libegl1 libgl1 libxkbcommon0
       - name: Instalar dependências
         run: uv sync --locked --extra dev
+      - name: Auditar todas as dependências do lock, inclusive extras
+        if: matrix.python == '3.12'
+        run: uv audit --locked
       - name: Verificar qualidade e instalação
         run: |
           uv pip check

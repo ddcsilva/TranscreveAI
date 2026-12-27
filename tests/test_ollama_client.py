@@ -181,3 +181,13 @@ async def test_chat_raises_on_http_status_error(client: OllamaClient) -> None:
 
     # Não houve retry para erro HTTP
     assert mock.post.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_qwen3_direct_response_only(client: OllamaClient) -> None:
+    mock = _mock_async_client(post_resp={"response": "resposta"})
+    with patch("app.llm.ollama_client.httpx.AsyncClient", return_value=mock):
+        await client.chat("teste", model="qwen3:1.7b")
+        assert mock.post.call_args.kwargs["json"]["think"] is False
+        await client.chat("teste", model="outro")
+        assert "think" not in mock.post.call_args.kwargs["json"]

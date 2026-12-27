@@ -48,9 +48,6 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
     # --- Credenciais ---
-    huggingface_token: str | None = Field(
-        default=None, repr=False, exclude=True, alias="HUGGINGFACE_TOKEN"
-    )
     deepgram_api_key: str | None = Field(
         default=None, repr=False, exclude=True, alias="DEEPGRAM_API_KEY"
     )

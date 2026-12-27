@@ -47,7 +47,18 @@ def main() -> int:
     finally:
         conn.close()
     print("\nRecursos opcionais")
-    for package in ("torch", "pyannote.audio", "soundcard", "google-genai", "deepgram-sdk", "groq"):
+    from app.core.runtime import detect_cuda
+
+    cuda, _, gpu_name = detect_cuda()
+    print(f"CUDA · {gpu_name if cuda else 'indisponível, usando CPU'}")
+    for package in (
+        "nvidia-cublas-cu12",
+        "sherpa-onnx",
+        "soundcard",
+        "google-genai",
+        "deepgram-sdk",
+        "groq",
+    ):
         try:
             print(f"{package} {version(package)}")
         except PackageNotFoundError:

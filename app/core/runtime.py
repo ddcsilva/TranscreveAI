@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, distribution
 
 from .logging import get_logger
 
@@ -24,17 +28,51 @@ class RuntimeInfo:
         return self.ffmpeg_path is not None and self.ffprobe_path is not None
 
 
-def detect_cuda() -> tuple[bool, int, str | None]:
-    """Detecta CUDA sem importar PyTorch eagerly (PyTorch pode nao estar instalado)."""
-    try:
-        import torch  # type: ignore
+@lru_cache(maxsize=1)
+def load_cublas() -> tuple[ctypes.CDLL, ...]:
+    """Carrega as bibliotecas do ambiente sem alterar o PATH global."""
+    if sys.platform == "linux":
+        try:
+            package = distribution("nvidia-cublas-cu12")
+        except PackageNotFoundError:
+            return (ctypes.CDLL("libcublas.so.12"),)
+        # A dependência Lt deve estar disponível antes de carregar o cuBLAS.
+        return tuple(
+            ctypes.CDLL(str(package.locate_file(f"nvidia/cublas/lib/{name}")))
+            for name in ("libcublasLt.so.12", "libcublas.so.12")
+        )
+    if sys.platform == "win32":
+        return (ctypes.CDLL("cublas64_12.dll"),)
+    raise OSError("Plataforma sem suporte a CUDA")
 
-        if torch.cuda.is_available():
-            count = torch.cuda.device_count()
-            name = torch.cuda.get_device_name(0) if count else None
-            return True, count, name
-    except Exception as e:  # noqa: BLE001
-        log.debug("torch_cuda_probe_failed", error=str(e))
+
+def _gpu_name() -> str:
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader", "-i", "0"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            check=True,
+        )
+        if result.stdout.strip():
+            return result.stdout.strip().splitlines()[0]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return "NVIDIA CUDA"
+
+
+def detect_cuda() -> tuple[bool, int, str | None]:
+    """Confirma dispositivo e biblioteca de inferência, mesmo sem PyTorch."""
+    try:
+        import ctranslate2
+
+        count = ctranslate2.get_cuda_device_count()
+        if count and ctranslate2.get_supported_compute_types("cuda"):
+            load_cublas()
+            return True, count, _gpu_name()
+    except (ImportError, AttributeError, RuntimeError, OSError) as exc:
+        log.debug("cuda_probe_failed", error=str(exc))
     return False, 0, None
 
 
@@ -63,6 +101,8 @@ def probe_runtime() -> RuntimeInfo:
 
 def resolve_device(preferred: str, runtime: RuntimeInfo | None = None) -> str:
     """Resolve 'auto' para 'cuda' se disponivel, senao 'cpu'."""
+    if preferred == "cpu":
+        return "cpu"
     info = runtime or probe_runtime()
     if preferred == "auto":
         return "cuda" if info.cuda_available else "cpu"

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "transcreve-ai"
 version = "0.1.0"
-description = "Plataforma desktop local-first de transcricao com Whisper, PySide6, faster-whisper, pyannote.audio, Silero VAD e FFmpeg."
+description = "Plataforma desktop local-first de transcricao com Whisper, PySide6, faster-whisper, sherpa-onnx, Silero VAD e FFmpeg."
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
 license = "MIT"
@@ -20,15 +20,17 @@ dependencies = [
     "numpy>=1.26,<3.0",
     "sounddevice>=0.4,<1.0",
     "faster-whisper>=1.2.1,<2.0",
+    "ctranslate2>=4.9.5,<5",
     # PyAV 19 removeu metadata_errors, usado pelo decodificador do faster-whisper 1.2.1.
     "av>=18,<19",
     "httpx>=0.27,<1.0",
 ]
 
 [project.optional-dependencies]
-diarization = ["pyannote.audio>=4.0,<5", "torch>=2.13,<3"]
+diarization = ["sherpa-onnx>=2.0.4,<3"]
+gpu = ["nvidia-cublas-cu12>=12.4,<13; sys_platform == 'linux' and platform_machine == 'x86_64'"]
 loopback = [
-    # Captura de audio do sistema no Windows via WASAPI loopback.
+    # Captura da saída de áudio via WASAPI ou PulseAudio.
     "soundcard>=0.4,<1.0",
 ]
 cloud = [

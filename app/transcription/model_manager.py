@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.core.runtime import load_cublas
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
@@ -45,6 +46,13 @@ class ModelManager:
                 compute_type=compute_type,
             )
             download_root = str(settings.models_dir) if settings.models_dir else None
+            if device == "cuda":
+                try:
+                    load_cublas()
+                except OSError as exc:
+                    raise RuntimeError(
+                        "cuBLAS indisponível. Instale o extra gpu no Linux ou use CPU."
+                    ) from exc
             try:
                 model = WhisperModel(
                     name,

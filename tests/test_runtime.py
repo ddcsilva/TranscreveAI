@@ -40,3 +40,32 @@ def test_resolve_compute_type_auto_for_cpu() -> None:
 
 def test_resolve_compute_type_explicit_preserved() -> None:
     assert resolve_compute_type("int8_float16", "cuda") == "int8_float16"
+
+
+def test_cuda_without_pytorch(monkeypatch):
+    import sys
+    from unittest.mock import MagicMock
+
+    from app.core import runtime
+
+    backend = MagicMock()
+    backend.get_cuda_device_count.return_value = 1
+    backend.get_supported_compute_types.return_value = {"float16"}
+    monkeypatch.setitem(sys.modules, "ctranslate2", backend)
+    monkeypatch.setitem(sys.modules, "torch", None)
+    monkeypatch.setattr(runtime, "load_cublas", lambda: ())
+    monkeypatch.setattr(runtime, "_gpu_name", lambda: "GPU")
+    assert runtime.detect_cuda() == (True, 1, "GPU")
+
+
+def test_cuda_without_cublas_uses_cpu(monkeypatch):
+    import sys
+    from unittest.mock import MagicMock
+
+    from app.core import runtime
+
+    backend = MagicMock()
+    backend.get_cuda_device_count.return_value = 1
+    monkeypatch.setitem(sys.modules, "ctranslate2", backend)
+    monkeypatch.setattr(runtime, "load_cublas", MagicMock(side_effect=OSError()))
+    assert runtime.resolve_device("auto") == "cpu"
