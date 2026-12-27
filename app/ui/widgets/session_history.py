@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
@@ -38,8 +39,12 @@ from PySide6.QtWidgets import (
 
 from app.core.config import get_settings
 from app.core.logging import get_logger
+from app.database.connection import get_connection
+from app.database.library import remove_audio
 from app.database.session_service import SessionDetail, SessionRow, SessionService
+from app.ui.tasks import Tasks
 from app.ui.widgets.insights_panel import InsightsPanel
+from app.ui.widgets.review import ReviewDialog
 from app.workers.semantic_worker import SemanticWorker
 
 log = get_logger(__name__)
@@ -221,6 +226,8 @@ class SessionHistoryWidget(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._current_row: SessionRow | None = None
+        self._detail = None
+        self._tasks = Tasks(self)
         self._setup_worker()
         self._setup_semantic_worker()
         self._build_ui()
@@ -326,7 +333,17 @@ class SessionHistoryWidget(QWidget):
             "Apaga permanentemente esta sessão e todos os seus segmentos do banco."
         )
         self._btn_excluir.clicked.connect(self._ao_excluir)
+        self._review = QPushButton("Revisar e ouvir…")
+        self._review.clicked.connect(self._open_review)
+        self._protect = QPushButton("Proteger")
+        self._protect.clicked.connect(lambda: self._change_audio(False))
+        self._remove_audio = QPushButton("Excluir áudio…")
+        self._remove_audio.clicked.connect(lambda: self._change_audio(True))
+        self._clear_actions()
+        btns_det.addWidget(self._review)
         btns_det.addWidget(self._btn_reexportar)
+        btns_det.addWidget(self._protect)
+        btns_det.addWidget(self._remove_audio)
         btns_det.addWidget(self._btn_excluir)
         btns_det.addStretch(1)
 
@@ -383,6 +400,7 @@ class SessionHistoryWidget(QWidget):
         if row is None:
             return
         self._current_row = row
+        self._clear_actions()
         self._lbl_titulo.setText("Carregando segmentos…")
         self._txt_segmentos.clear()
         self._btn_reexportar.setEnabled(False)
@@ -392,6 +410,19 @@ class SessionHistoryWidget(QWidget):
     @Slot(object)
     def _ao_detalhe_carregado(self, detail: SessionDetail) -> None:
         r = detail.row
+        if self._current_row is None or (r.source_type, r.source_id) != (
+            self._current_row.source_type,
+            self._current_row.source_id,
+        ):
+            return
+        self._detail = detail
+        ended = r.status in ("completed", "finished", "failed", "partial")
+        self._review.setEnabled(ended and bool(detail.segments or detail.audio_count))
+        for btn in (self._protect, self._remove_audio):
+            btn.setVisible(ended and bool(detail.audio_count))
+            btn.setEnabled(True)
+        self._protect.setText("Retirar proteção" if detail.protected else "Proteger áudio")
+        self._protect.setToolTip("A proteção impede a limpeza automática das faixas.")
         titulo = Path(r.title).name if r.source_type == "batch" else r.title
         duracao = ""
         if r.duration_sec:
@@ -404,11 +435,21 @@ class SessionHistoryWidget(QWidget):
             "cancelled": "cancelado",
             "failed": "falha",
             "running": "em andamento",
+            "partial": "parcial",
         }.get(r.status, r.status)
         self._lbl_titulo.setText(
             f"<b>{escape(titulo)}</b>  •  {tipo}  •  "
             f"{escape(r.provider or '—')}  •  {escape(r.language or '—')}{duracao}  •  {escape(estado)}"
         )
+        label = f" · v{detail.revision}"
+        if detail.audio_count:
+            prazo = (
+                "protegido"
+                if detail.protected
+                else ("até " + detail.expires if detail.expires else "exclusão manual")
+            )
+            label += f" · {detail.audio_count} faixa(s) · {prazo}"
+        self._lbl_titulo.setText(self._lbl_titulo.text() + label)
         linhas: list[str] = []
         for seg in detail.segments:
             ms, ss = divmod(int(seg.start_sec), 60)
@@ -418,10 +459,77 @@ class SessionHistoryWidget(QWidget):
         self._txt_segmentos.setPlainText(
             "\n".join(linhas) if linhas else "(sem segmentos finalizados)"
         )
-        self._btn_reexportar.setEnabled(bool(detail.segments))
-        self._btn_excluir.setEnabled(True)
+        self._btn_reexportar.setEnabled(ended and bool(detail.segments))
+        self._btn_excluir.setEnabled(ended or r.status == "cancelled")
         self._insights_panel.load_session(r.source_id, r.source_type)
         log.debug("session_history.detail_loaded", n_segs=len(detail.segments))
+
+    def _clear_actions(self):
+        self._detail = None
+        self._review.setEnabled(False)
+        self._protect.hide()
+        self._remove_audio.hide()
+
+    def _open_review(self):
+        if not self._detail:
+            return
+        dialog = ReviewDialog(self._detail, self._busca.text(), self)
+        dialog.exec()
+        dialog.deleteLater()
+        self._reload_detail()
+        self.refresh()
+
+    def _reload_detail(self):
+        row = self._current_row
+        if row:
+            self._clear_actions()
+            self._load_detail_req.emit(row.source_type, row.source_id)
+
+    def _change_audio(self, remove):
+        detail = self._detail
+        if not detail or not detail.audio_count:
+            return
+        yes = QMessageBox.StandardButton.Yes
+        cancel = QMessageBox.StandardButton.Cancel
+        if (
+            remove
+            and QMessageBox.question(
+                self,
+                "Excluir áudio",
+                f"Excluir as {detail.audio_count} faixa(s) desta sessão? O texto, o histórico e as análises serão mantidos.",
+                yes | cancel,
+                cancel,
+            )
+            != yes
+        ):
+            return
+        sid = detail.row.source_id
+
+        def change():
+            with closing(get_connection()) as conn:
+                if remove:
+                    return remove_audio(conn, sid)
+                conn.execute(
+                    "UPDATE recording_tracks SET protected=? WHERE session_id=?",
+                    (not detail.protected, sid),
+                )
+                return 0
+
+        def done(pending):
+            if pending:
+                self._lbl_status.setText(
+                    f"Biblioteca com {pending} exclusão(ões) pendente(s). Verifique a pasta em Configurações."
+                )
+            if self._detail is detail:
+                self._reload_detail()
+
+        def failed(exc):
+            self._ao_erro(str(exc))
+            self._reload_detail()
+
+        self._protect.setEnabled(False)
+        self._remove_audio.setEnabled(False)
+        self._tasks.submit(change, done, failed)
 
     @Slot(str)
     def _ao_erro(self, msg: str) -> None:
@@ -483,8 +591,8 @@ class SessionHistoryWidget(QWidget):
             self,
             "Confirmar Exclusão",
             f"Apagar permanentemente a sessão\n\n<b>{escape(titulo)}</b>\n\n"
-            "Todos os segmentos, palavras e registros associados serão removidos "
-            "do banco de dados. <b>Esta ação não pode ser desfeita.</b>",
+            "Serão excluídos a transcrição, as versões, as análises e as gravações da biblioteca, inclusive as protegidas. "
+            "Arquivos importados e exportações serão mantidos. <b>Esta ação não pode ser desfeita.</b>",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -492,12 +600,14 @@ class SessionHistoryWidget(QWidget):
             return
         self._btn_excluir.setEnabled(False)
         self._btn_reexportar.setEnabled(False)
+        self._clear_actions()
         self._lbl_status.setText("Excluindo sessão…")
         self._semantic_worker.cancel_insights(row.source_id)
         self._delete_req.emit(row.source_type, row.source_id)
 
     @Slot(str, str)
     def _ao_exclusao_feita(self, source_type: str, source_id: str) -> None:
+        self._clear_actions()
         self._current_row = None
         self._lbl_titulo.setText("Dê um duplo clique em uma sessão para ver os segmentos.")
         self._txt_segmentos.clear()
@@ -526,19 +636,12 @@ class SessionHistoryWidget(QWidget):
         menu.addSeparator()
         act_excluir = menu.addAction("🗑  Excluir sessão…")
         chosen = menu.exec(self._tabela.viewport().mapToGlobal(pos))
-        if chosen == act_detalhe:
-            self._current_row = row
-            self._lbl_titulo.setText("Carregando segmentos…")
-            self._txt_segmentos.clear()
-            self._btn_reexportar.setEnabled(False)
-            self._btn_excluir.setEnabled(False)
-            self._load_detail_req.emit(row.source_type, row.source_id)
-        elif chosen == act_export:
-            self._current_row = row
-            self._ao_reexportar()
-        elif chosen == act_excluir:
-            self._current_row = row
-            self._ao_excluir()
+        if chosen in (act_detalhe, act_export, act_excluir):
+            self._ao_duplo_clique(index)
+            if chosen == act_export and row.status != "running":
+                self._ao_reexportar()
+            elif chosen == act_excluir and row.status != "running":
+                self._ao_excluir()
 
     # ── Ciclo de vida ─────────────────────────────────────────────────────
 

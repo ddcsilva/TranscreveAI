@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel
 
 from app.core.logging import get_logger
 from app.database.connection import get_connection
-from app.database.library import enqueue_removal, retry_deletions
+from app.database.library import Preferences, enqueue_removal, retry_deletions, tracks
 from app.database.reviews import read_revision, save_revision
 from app.exports import export as _export
 from app.transcription.schemas import (
@@ -50,6 +51,9 @@ class SessionDetail(BaseModel):
     row: SessionRow
     segments: list[SegmentSummary]
     revision: int = 0
+    audio_count: int = 0
+    protected: bool = False
+    expires: str = ""
 
 
 # ── Helpers SQL ───────────────────────────────────────────────────────────────
@@ -167,7 +171,26 @@ class SessionService:
         for seg in segments:
             if seg.idx in version.changes:
                 seg.text, seg.speaker = version.changes[seg.idx]
-        return SessionDetail(row=row, segments=segments, revision=version.number)
+        detail = SessionDetail(row=row, segments=segments, revision=version.number)
+        if source_type == "realtime":
+            files = tracks(self._conn, source_id)
+            detail.audio_count = len(files)
+            detail.protected = any(t["protected"] for t in files)
+            days = Preferences.load(self._conn).keep_days
+            if (
+                files
+                and not detail.protected
+                and days
+                and row.finished_at
+                and row.status in ("finished", "partial")
+            ):
+                end = datetime.fromisoformat(row.finished_at)
+                if not end.tzinfo:
+                    end = end.replace(tzinfo=UTC)
+                detail.expires = (
+                    (end + timedelta(days=days)).astimezone().strftime("%d/%m/%Y %H:%M")
+                )
+        return detail
 
     def versions(self, kind, sid):
         rows = self._conn.execute(
