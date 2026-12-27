@@ -52,8 +52,9 @@ def list_loopback_devices() -> list[AudioDevice]:
         return []
     devices = []
     try:
-        for i, spk in enumerate(sc.all_speakers()):
-            devices.append(AudioDevice(index=i, name=str(spk.name), kind="loopback"))
+        for i, mic in enumerate(sc.all_microphones(include_loopback=True)):
+            if getattr(mic, "isloopback", False):
+                devices.append(AudioDevice(index=i, name=str(mic.name), kind="loopback"))
     except Exception as e:  # noqa: BLE001
         log.warning("loopback_enumeration_failed", error=str(e))
     return devices
@@ -83,7 +84,7 @@ class MicrophoneCapture:
             if status:
                 log.debug("sd_status", status=str(status))
             mono = indata[:, 0] if indata.ndim > 1 else indata
-            self._on_audio(np.asarray(mono, dtype=np.float32))
+            self._on_audio(np.array(mono, dtype=np.float32, copy=True))
 
         self._stream = sd.InputStream(
             samplerate=self._sample_rate,
@@ -93,18 +94,23 @@ class MicrophoneCapture:
             device=self._device,
             callback=_cb,
         )
-        self._stream.start()
+        try:
+            self._stream.start()
+        except Exception:
+            self._stream.close()
+            self._stream = None
+            raise
         self._running = True
         log.info("mic_started", device=self._device, sr=self._sample_rate)
 
     def stop(self) -> None:
         if self._stream is not None:
+            stream, self._stream = self._stream, None
+            self._running = False
             try:
-                self._stream.stop()
-                self._stream.close()
+                stream.stop()
             finally:
-                self._stream = None
-                self._running = False
+                stream.close()
         log.info("mic_stopped")
 
 
@@ -131,21 +137,46 @@ class LoopbackCapture:
                 "Loopback requer extra 'loopback': pip install -e \".[loopback]\""
             ) from e
 
+        ready = threading.Event()
+        errors: list[Exception] = []
+
         def _loop() -> None:
             try:
                 default_spk = sc.default_speaker()
-                mic = sc.get_microphone(id=str(default_spk.name), include_loopback=True)
-                with mic.recorder(samplerate=self._sample_rate, channels=1) as rec:
+                # WASAPI usa o ID da saída. O PulseAudio adiciona ".monitor".
+                # Uma busca aproximada pelo nome pode selecionar um microfone físico.
+                ids = {default_spk.id, f"{default_spk.id}.monitor"}
+                mic = next(
+                    (
+                        m
+                        for m in sc.all_microphones(include_loopback=True)
+                        if getattr(m, "isloopback", False) and m.id in ids
+                    ),
+                    None,
+                )
+                if mic is None:
+                    raise RuntimeError("A saída padrão não oferece monitor de áudio.")
+                with mic.recorder(samplerate=self._sample_rate, blocksize=self._block_size) as rec:
+                    ready.set()
                     while not self._stop.is_set():
                         data = rec.record(numframes=self._block_size)
-                        mono = data[:, 0] if data.ndim > 1 else data
+                        mono = data.mean(axis=1) if data.ndim > 1 else data
                         self._on_audio(np.asarray(mono, dtype=np.float32))
             except Exception as e:  # noqa: BLE001
+                if not ready.is_set():
+                    errors.append(e)
+                    ready.set()
                 log.error("loopback_capture_failed", error=str(e))
 
         self._stop.clear()
         self._thread = threading.Thread(target=_loop, name="LoopbackCapture", daemon=True)
         self._thread.start()
+        if not ready.wait(timeout=5):
+            self.stop()
+            raise RuntimeError("Tempo esgotado ao iniciar o loopback.")
+        if errors:
+            self.stop()
+            raise RuntimeError(f"Não foi possível abrir o loopback: {errors[0]}") from errors[0]
         log.info("loopback_started")
 
     def stop(self) -> None:
