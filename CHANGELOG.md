@@ -1,5 +1,19 @@
 # Notas de versão
 
+## 0.2.0
+
+A versão estável reúne a revisão de transcrições, o histórico de versões e a gravação local opcional da [candidata](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0-rc.1). Antes de atualizar uma instalação antiga, consulte o [guia de backup](docs/setup.md#atualização-e-recuperação). A migração para o esquema 6 preserva o histórico. Quem já usa a candidata permanece no mesmo esquema.
+
+### Correções após a candidata
+
+- A captura lê 20 ms por vez e mantém blocos de 100 ms para gravação e transcrição. A mudança reduziu o atraso observado com o microfone interno e o monitor de saída no Fedora com PipeWire. O [teste acústico opcional](docs/hybrid-realtime.md#teste-acústico-opcional) permite medir a diferença em outros equipamentos.
+- A normalização de volume protege a conversão para PCM contra amostras não finitas. Isso preserva o silêncio em versões do FFmpeg nas quais uma entrada silenciosa produzia sinal saturado.
+- A janela **Sobre** informa a versão do aplicativo. A distribuição de código inclui o manual, os dois READMEs, os scripts de verificação e a suíte de testes.
+
+### Validação e limites
+
+A integração contínua passou a executar os testes e gerar pacotes no Linux e no Windows com Python 3.11 e 3.12. O teste de áudio com dispositivos físicos foi feito em Linux. No Windows os dispositivos foram simulados. As chamadas de nuvem também foram simuladas. A precisão do sincronismo depende do equipamento, do driver e da duração da reunião.
+
 ## 0.2.0rc1 · versão candidata
 
 ### Revisão de transcrições

@@ -39,3 +39,13 @@ def test_gemini_requires_opt_in_and_key():
 def test_rejects_unsafe_ollama_urls(url, enabled):
     with pytest.raises(ValueError):
         create_llm_provider(Settings(_env_file=None, ollama_base_url=url, allow_cloud=enabled))
+
+
+def test_application_version_matches_package():
+    import tomllib
+    from pathlib import Path
+
+    from app import __version__
+
+    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    assert tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"] == __version__

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 
+from app import __version__
 from app.core.config import get_settings
 from app.core.logging import setup_logging
 
@@ -23,7 +24,8 @@ def main() -> int:
     from app.ui.main_window import MainWindow
 
     app = QApplication(sys.argv)
-    app.setApplicationName("TranscreveAi")
+    app.setApplicationName("TranscreveAI")
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("TranscreveAi")
 
     window = MainWindow()

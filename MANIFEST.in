@@ -1,0 +1,5 @@
+include .env.example .github/workflows/ci.yml
+include README.pt-BR.md CHANGELOG.md MANUAL.md TranscreveAI.bat uv.lock
+recursive-include docs *.md *.png
+recursive-include scripts *.py
+recursive-include tests *.py

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 import sqlite3
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal, Slot
@@ -36,6 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app import __version__
 from app.core.config import get_settings
 from app.core.events import JobStatus, JobStatusEvent, ProgressEvent, SegmentEvent
 from app.core.logging import get_logger
@@ -938,10 +940,10 @@ class MainWindow(QMainWindow):
         QMessageBox.about(
             self,
             "Sobre o TranscreveAI",
-            "<h2>TranscreveAI v0.1</h2>"
+            f"<h2>TranscreveAI v{__version__}</h2>"
             "<p>Transcrição local por padrão. Serviços em nuvem exigem autorização.</p>"
             "<p><b>Stack:</b> PySide6 · faster-whisper · CTranslate2 · FFmpeg · SQLite</p>"
-            f"<p><b>Dados em:</b> <code>{self.settings.data_dir}</code></p>",
+            f"<p><b>Dados em:</b> <code>{escape(str(self.settings.data_dir))}</code></p>",
         )
 
     def _menu_contexto_tabela(self, pos) -> None:
