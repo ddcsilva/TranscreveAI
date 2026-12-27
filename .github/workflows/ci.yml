@@ -9,12 +9,15 @@ permissions:
 
 jobs:
   tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.12"]
     env:
+      PYTHONUTF8: "1"
       QT_QPA_PLATFORM: offscreen
       HF_HUB_OFFLINE: "1"
     steps:
@@ -26,21 +29,29 @@ jobs:
           version: "0.13.14"
           python-version: ${{ matrix.python }}
       - name: Instalar bibliotecas do sistema
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg libportaudio2 libegl1 libgl1 libxkbcommon0
+      - name: Instalar FFmpeg para o Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue) -or !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+          }
       - name: Instalar dependências
         run: uv sync --locked --extra dev
       - name: Auditar todas as dependências do lock, inclusive extras
-        if: matrix.python == '3.12'
+        if: runner.os == 'Linux' && matrix.python == '3.12'
         run: uv audit --locked
       - name: Verificar qualidade e instalação
         run: |
           uv pip check
-          .venv/bin/python scripts/verify_env.py
-          .venv/bin/ruff check
-          .venv/bin/ruff format --check
+          uv run --no-sync python scripts/verify_env.py
+          uv run --no-sync ruff check
+          uv run --no-sync ruff format --check
       - name: Executar testes
-        run: .venv/bin/python -m pytest -q
+        run: uv run --no-sync python -m pytest -q
       - name: Gerar pacote
         run: uv build --wheel
