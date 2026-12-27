@@ -194,3 +194,27 @@ def test_insights_rollback_and_deleted_session(repo, conn):
     assert repo.get_topics("sess-1")[0]["topic"] == "A"
     with pytest.raises(ValueError, match="excluída"):
         repo.save_insights(_make_result("inexistente"), [], [])
+
+
+def test_analysis_ignores_superseded_requests_and_edits(conn):
+    conn.execute(
+        "INSERT INTO realtime_sessions(id,profile,provider,status) VALUES('sess-1','balanced','local','finished')"
+    )
+    conn.commit()
+    repo = AIRepository(conn, "realtime")
+    result = _make_result(source_type="realtime")
+    first = repo.start_analysis("sess-1", 0)
+    active = repo.start_analysis("sess-1", 0)
+    repo.save_insights(result, [], [], request=active)
+    with pytest.raises(ValueError, match="substituído"):
+        repo.save_insights(result, [], [], request=first)
+    later = repo.start_analysis("sess-1", 0)
+    conn.execute(
+        "INSERT INTO review_versions(source_type,source_id,revision,changes) VALUES('realtime','sess-1',1,'{}')"
+    )
+    conn.commit()
+    with pytest.raises(ValueError, match="mudou"):
+        repo.save_insights(result, [], [], request=later)
+    assert repo.revisions("sess-1") == (0, 1)
+    assert repo.get_final_summary("sess-1") == result.final_summary
+    assert AIRepository(conn, "batch").get_final_summary("sess-1") is None

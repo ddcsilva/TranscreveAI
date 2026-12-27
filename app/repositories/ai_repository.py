@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from app.ai_pipeline.pipeline import SummarizationResult
+from app.database.reviews import current_revision
 from app.semantic.highlight_extractor import Highlight
 from app.semantic.topic_extractor import Topic
 
@@ -19,11 +20,43 @@ class AIRepository:
     Todas as escritas são executadas em transação explícita com rollback automático.
     """
 
-    def __init__(self, conn: sqlite3.Connection) -> None:
+    def __init__(self, conn: sqlite3.Connection, source_type: str | None = None) -> None:
         self.conn = conn
+        self.source_type = source_type
+
+    def start_analysis(self, session_id: str, revision: int) -> str:
+        request = uuid.uuid4().hex
+        table = "transcription_jobs" if self.source_type == "batch" else "realtime_sessions"
+        with self.conn:
+            self.conn.execute("BEGIN IMMEDIATE")
+            if (
+                not self.conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (session_id,)).fetchone()
+                or current_revision(self.conn, self.source_type, session_id) != revision
+            ):
+                raise ValueError("Sessão alterada. Confira o texto antes de analisar.")
+            self.conn.execute(
+                """INSERT INTO analysis_state(source_type,source_id,request_id)
+                VALUES (?,?,?) ON CONFLICT(source_type,source_id)
+                DO UPDATE SET request_id=excluded.request_id""",
+                (self.source_type, session_id, request),
+            )
+        return request
+
+    def revisions(self, sid):
+        row = self.conn.execute(
+            "SELECT revision FROM analysis_state WHERE source_type=? AND source_id=?",
+            (self.source_type, sid),
+        ).fetchone()
+        return (row[0] or 0 if row else 0), current_revision(self.conn, self.source_type, sid)
 
     def save_insights(
-        self, result: SummarizationResult, topics: list[Topic], highlights: list[Highlight]
+        self,
+        result: SummarizationResult,
+        topics: list[Topic],
+        highlights: list[Highlight],
+        *,
+        request: str | None = None,
+        revision: int = 0,
     ) -> None:
         """Substitui o conjunto completo sem recriar dados de uma sessão já excluída."""
         table = "transcription_jobs" if result.source_type == "batch" else "realtime_sessions"
@@ -33,6 +66,16 @@ class AIRepository:
                 f"SELECT 1 FROM {table} WHERE id = ?", (result.session_id,)
             ).fetchone():
                 raise ValueError("A sessão foi excluída.")
+            if current_revision(self.conn, result.source_type, result.session_id) != revision:
+                raise ValueError("A transcrição mudou. Refaça a análise para a versão atual.")
+            if request is not None:
+                cur = self.conn.execute(
+                    """UPDATE analysis_state SET revision=?,request_id=NULL
+                    WHERE source_type=? AND source_id=? AND request_id=?""",
+                    (revision, result.source_type, result.session_id, request),
+                )
+                if not cur.rowcount:
+                    raise ValueError("Pedido de análise substituído.")
             self.save_summaries(result)
             self.save_topics(result.session_id, result.source_type, topics)
             self.save_highlights(result.session_id, result.source_type, highlights)
@@ -93,8 +136,8 @@ class AIRepository:
     def get_final_summary(self, session_id: str) -> str | None:
         """Retorna o texto do resumo final de uma sessão, ou ``None`` se não existir."""
         cur = self.conn.execute(
-            "SELECT content FROM ai_summaries WHERE session_id = ? AND summary_type = 'final'",
-            (session_id,),
+            "SELECT content FROM ai_summaries WHERE session_id = ? AND source_type=COALESCE(?,source_type) AND summary_type = 'final'",
+            (session_id, self.source_type),
         )
         row = cur.fetchone()
         return str(row["content"]) if row else None
@@ -108,14 +151,14 @@ class AIRepository:
         """Retorna todos os registros de ai_summaries para uma sessão."""
         if summary_type:
             cur = self.conn.execute(
-                "SELECT * FROM ai_summaries WHERE session_id = ? AND summary_type = ?"
+                "SELECT * FROM ai_summaries WHERE session_id = ? AND source_type=COALESCE(?,source_type) AND summary_type = ?"
                 " ORDER BY created_at",
-                (session_id, summary_type),
+                (session_id, self.source_type, summary_type),
             )
         else:
             cur = self.conn.execute(
-                "SELECT * FROM ai_summaries WHERE session_id = ? ORDER BY created_at",
-                (session_id,),
+                "SELECT * FROM ai_summaries WHERE session_id = ? AND source_type=COALESCE(?,source_type) ORDER BY created_at",
+                (session_id, self.source_type),
             )
         return cur.fetchall()
 
@@ -153,8 +196,8 @@ class AIRepository:
     def get_topics(self, session_id: str) -> list[sqlite3.Row]:
         """Retorna tópicos de uma sessão ordenados por relevância decrescente."""
         cur = self.conn.execute(
-            "SELECT * FROM ai_topics WHERE session_id = ? ORDER BY relevance DESC",
-            (session_id,),
+            "SELECT * FROM ai_topics WHERE session_id = ? AND source_type=COALESCE(?,source_type) ORDER BY relevance DESC",
+            (session_id, self.source_type),
         )
         return cur.fetchall()
 
@@ -204,8 +247,8 @@ class AIRepository:
     def get_highlights(self, session_id: str) -> list[sqlite3.Row]:
         """Retorna highlights de uma sessão ordenados por importância decrescente."""
         cur = self.conn.execute(
-            "SELECT * FROM ai_highlights WHERE session_id = ? ORDER BY importance DESC",
-            (session_id,),
+            "SELECT * FROM ai_highlights WHERE session_id = ? AND source_type=COALESCE(?,source_type) ORDER BY importance DESC",
+            (session_id, self.source_type),
         )
         return cur.fetchall()
 
@@ -214,11 +257,14 @@ class AIRepository:
     def insights_ready(self, session_id: str) -> bool:
         """Retorna True se a sessão tem resumo final, tópicos e highlights persistidos."""
         checks = (
-            "SELECT 1 FROM ai_summaries WHERE session_id = ? AND summary_type = 'final' LIMIT 1",
-            "SELECT 1 FROM ai_topics    WHERE session_id = ? LIMIT 1",
-            "SELECT 1 FROM ai_highlights WHERE session_id = ? LIMIT 1",
+            "SELECT 1 FROM ai_summaries WHERE session_id = ? AND source_type=COALESCE(?,source_type) AND summary_type = 'final' LIMIT 1",
+            "SELECT 1 FROM ai_topics    WHERE session_id = ? AND source_type=COALESCE(?,source_type) LIMIT 1",
+            "SELECT 1 FROM ai_highlights WHERE session_id = ? AND source_type=COALESCE(?,source_type) LIMIT 1",
         )
-        return all(self.conn.execute(q, (session_id,)).fetchone() is not None for q in checks)
+        return all(
+            self.conn.execute(q, (session_id, self.source_type)).fetchone() is not None
+            for q in checks
+        )
 
     def delete_insights(self, session_id: str) -> None:
         """Remove todos os insights de uma sessão (útil para reprocessamento)."""
@@ -226,8 +272,8 @@ class AIRepository:
         try:
             for table in ("ai_summaries", "ai_topics", "ai_highlights"):
                 self.conn.execute(
-                    f"DELETE FROM {table} WHERE session_id = ?",  # noqa: S608
-                    (session_id,),
+                    f"DELETE FROM {table} WHERE session_id = ? AND source_type=COALESCE(?,source_type)",  # noqa: S608
+                    (session_id, self.source_type),
                 )
             self.conn.execute("RELEASE ai_write")
         except Exception:

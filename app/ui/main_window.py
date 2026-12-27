@@ -479,6 +479,7 @@ class MainWindow(QMainWindow):
             self.settings.ollama_model = model_id
         else:
             self.settings.gemini_model = model_id
+        self._session_history._insights_panel.update_destination()
         # Persiste para o próximo início da aplicação
         try:
             from dotenv import set_key
@@ -660,9 +661,9 @@ class MainWindow(QMainWindow):
         # IA — Modelo de Insights
         _LLM_MODELOS = [
             # ── Ollama (local) ────────────────────────────────────────────
-            ("Qwen3 1.7B — local (Ollama)", "ollama", "qwen3:1.7b"),
-            ("Qwen3 8B — local (Ollama)", "ollama", "qwen3:8b"),
-            ("Qwen3 14B — local (Ollama) ★", "ollama", "qwen3:14b"),
+            ("Qwen3 1.7B — Ollama", "ollama", "qwen3:1.7b"),
+            ("Qwen3 8B — Ollama", "ollama", "qwen3:8b"),
+            ("Qwen3 14B — Ollama ★", "ollama", "qwen3:14b"),
             # ── Google Gemini (cloud) ─────────────────────────────────────
             ("Gemini 3 Flash Preview ★ — cloud (Google)", "gemini", "gemini-3-flash-preview"),
             ("Gemini 3.1 Flash Lite — cloud (Google)", "gemini", "gemini-3.1-flash-lite"),
@@ -680,7 +681,7 @@ class MainWindow(QMainWindow):
             self.cfg_llm_modelo.addItem(rotulo, (provider, model_id))
         self.cfg_llm_modelo.setToolTip(
             "Modelo usado para gerar Resumo, Tópicos e Destaques.\n\n"
-            "Qwen3 1.7B / 8B / 14B → IA local via Ollama (sem internet, sem API key)\n"
+            "Qwen3 1.7B / 8B / 14B → Ollama no servidor configurado\n"
             "Gemini envia texto ao Google (requer TRANSCREVEAI_ALLOW_CLOUD=true e GEMINI_API_KEY)"
         )
         # Selecionar o modelo atualmente configurado
@@ -1016,15 +1017,17 @@ class MainWindow(QMainWindow):
         self._log(f"Exportação concluída em {subpasta}")
 
     def _copiar_transcricao(self, job_id: str) -> None:
-        from app.database.connection import get_connection
+        from contextlib import closing
 
-        segs = (
-            get_connection()
-            .execute("SELECT text FROM segments WHERE job_id = ? ORDER BY idx", (job_id,))
-            .fetchall()
-        )
+        from app.database.session_service import SessionService
+
+        with closing(SessionService()) as svc:
+            try:
+                segs = svc.get_session_detail("batch", job_id).segments
+            except ValueError:
+                return
         if segs:
-            texto = " ".join(s["text"].strip() for s in segs if s["text"].strip())
+            texto = " ".join(seg.text.strip() for seg in segs if seg.text.strip())
             QApplication.clipboard().setText(texto)
             self._log(f"📋  Transcrição copiada ({len(texto)} caracteres)")
 

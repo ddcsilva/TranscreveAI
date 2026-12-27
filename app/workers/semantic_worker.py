@@ -84,7 +84,7 @@ class SemanticWorker(QObject):
 
                 def _check() -> bool:
                     with closing(get_connection()) as conn:
-                        return AIRepository(conn).insights_ready(session_id)
+                        return bool(AIRepository(conn, source_type).get_final_summary(session_id))
 
                 has = await asyncio.to_thread(_check)
                 self.insights_check_result.emit(session_id, has)
@@ -124,7 +124,7 @@ class SemanticWorker(QObject):
             TranscriptionResult,
         )
 
-        settings = get_settings()
+        settings = get_settings().model_copy()
         stype: Literal["batch", "realtime"] = source_type  # type: ignore[assignment]
 
         def _progress(stage: str, pct: float, msg: str = "") -> None:
@@ -148,14 +148,18 @@ class SemanticWorker(QObject):
             return
 
         try:
+            with closing(SessionService()) as service:
+                detail = service.get_session_detail(source_type, session_id)
+            with closing(get_connection()) as conn:
+                request = AIRepository(conn, source_type).start_analysis(
+                    session_id, detail.revision
+                )
             if not await llm.is_available():
                 self.insights_error.emit(
                     session_id, f"{provider_label} indisponível. Verifique a configuração."
                 )
                 return
             _progress("chunking", 0.05, "Carregando transcrição…")
-            with closing(SessionService()) as service:
-                detail = service.get_session_detail(source_type, session_id)
             if not detail.segments:
                 self.insights_error.emit(session_id, "Sem segmentos para processar.")
                 return
@@ -216,7 +220,9 @@ class SemanticWorker(QObject):
                 llm, max_concurrent=settings.ollama_max_concurrent
             ).extract(session_id, chunks, source_type)
             with closing(get_connection()) as conn:
-                AIRepository(conn).save_insights(summ_result, topics, highlights)
+                AIRepository(conn, source_type).save_insights(
+                    summ_result, topics, highlights, request=request, revision=detail.revision
+                )
 
             # 6 ── pronto ────────────────────────────────────────────────────
             self.insights_ready.emit(InsightsReadyEvent(session_id=session_id, source_type=stype))

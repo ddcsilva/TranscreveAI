@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from html import escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QGuiApplication
@@ -23,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.core.config import get_settings
 from app.core.events import InsightProgressEvent, InsightsReadyEvent
 from app.core.logging import get_logger
 
@@ -112,6 +115,7 @@ class InsightsPanel(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
+        self._has_previous = False
         self._session_id: str | None = None
         self._source_type: str | None = None
         # Pulse timer mostra "Aguardando IA carregar o modelo… (Ns)"
@@ -125,8 +129,25 @@ class InsightsPanel(QWidget):
 
     # ── API pública ──────────────────────────────────────────────────────────
 
+    def update_destination(self):
+        cfg = get_settings()
+        if cfg.llm_provider == "gemini":
+            label = f"Google Gemini · {cfg.gemini_model} · envia o texto ao Google"
+        else:
+            host = urlsplit(cfg.ollama_base_url).hostname
+            dest = (
+                "neste computador"
+                if host in ("localhost", "127.0.0.1", "::1")
+                else f"envia o texto para {host}"
+            )
+            label = f"Ollama · {cfg.ollama_model} · {dest}"
+        self.destination.setText(label)
+
     def load_session(self, session_id: str, source_type: str) -> None:
         """Carrega estado para *session_id*: mostra insights ou estado idle."""
+        self.update_destination()
+        self._has_previous = False
+        self.notice.clear()
         self._session_id = session_id
         self._source_type = source_type
         # estado neutro enquanto aguarda resposta assíncrona da check_db
@@ -154,6 +175,9 @@ class InsightsPanel(QWidget):
     def clear(self) -> None:
         """Limpa o painel (sem sessão ativa)."""
         self._stop_waiting_pulse()
+        self._has_previous = False
+        self.notice.clear()
+        self.destination.clear()
         self._session_id = None
         self._source_type = None
         self._lbl_idle.setText("Selecione uma sessão para gerar insights.")
@@ -164,7 +188,9 @@ class InsightsPanel(QWidget):
 
     @Slot(object)
     def apply_progress(self, ev: InsightProgressEvent) -> None:
-        if ev.session_id != self._session_id:
+        if ev.session_id != self._session_id or (
+            self._source_type and ev.source_type != self._source_type
+        ):
             return
         # Para o pulse assim que recebemos progresso "real" do pipeline
         # (qualquer stage diferente de 'chunking', ou chunking com progress > 0.10).
@@ -178,7 +204,9 @@ class InsightsPanel(QWidget):
 
     @Slot(object)
     def apply_ready(self, ev: InsightsReadyEvent) -> None:
-        if ev.session_id != self._session_id:
+        if ev.session_id != self._session_id or (
+            self._source_type and ev.source_type != self._source_type
+        ):
             return
         self._stop_waiting_pulse()
         self._load_and_show()
@@ -188,6 +216,10 @@ class InsightsPanel(QWidget):
         if session_id != self._session_id:
             return
         self._stop_waiting_pulse()
+        if self._source_type and self._has_previous:
+            self._load_and_show()
+            self.notice.setText(self.notice.text() + " · Falha na atualização. " + msg)
+            return
         self._lbl_idle.setText(f"⚠  Erro ao gerar insights:\n{msg}")
         self._btn_gerar.setEnabled(True)
         self._stack.setCurrentIndex(self._STATE_IDLE)
@@ -200,6 +232,14 @@ class InsightsPanel(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        self.destination = QLabel()
+        self.destination.setTextFormat(Qt.TextFormat.PlainText)
+        self.destination.setWordWrap(True)
+        self.notice = QLabel()
+        self.notice.setTextFormat(Qt.TextFormat.PlainText)
+        self.notice.setWordWrap(True)
+        root.addWidget(self.destination)
+        root.addWidget(self.notice)
         self._stack = QStackedWidget()
         root.addWidget(self._stack)
 
@@ -219,7 +259,7 @@ class InsightsPanel(QWidget):
         self._btn_gerar.setMinimumHeight(36)
         self._btn_gerar.setEnabled(False)
         self._btn_gerar.setToolTip(
-            "Analisa a transcrição com IA local (Ollama) para gerar\n"
+            "Analisa a transcrição com o provedor selecionado para gerar\n"
             "resumo, tópicos principais e destaques importantes."
         )
         self._btn_gerar.clicked.connect(self._ao_gerar)
@@ -267,7 +307,7 @@ class InsightsPanel(QWidget):
         lbl_pronto = QLabel("✅  Insights prontos")
         lbl_pronto.setObjectName("insightReadyLabel")
         btn_regenerar = QPushButton("🔄  Regerar")
-        btn_regenerar.setToolTip("Descarta os insights atuais e os regenera via IA.")
+        btn_regenerar.setToolTip("Atualiza após concluir a nova análise.")
         btn_regenerar.clicked.connect(self._ao_regenerar)
         btn_copiar = QPushButton("📋")
         btn_copiar.setToolTip("Copiar insights para área de transferência")
@@ -360,10 +400,13 @@ class InsightsPanel(QWidget):
             from app.database.connection import get_connection
             from app.repositories.ai_repository import AIRepository
 
-            repo = AIRepository(get_connection())
-            summary = repo.get_final_summary(self._session_id) or ""
-            topics = repo.get_topics(self._session_id)
-            highlights = repo.get_highlights(self._session_id)
+            with closing(get_connection()) as conn:
+                repo = AIRepository(conn, self._source_type)
+                summary = repo.get_final_summary(self._session_id) or ""
+                topics = repo.get_topics(self._session_id)
+                highlights = repo.get_highlights(self._session_id)
+                analyzed, current = repo.revisions(self._session_id)
+
         except Exception as exc:  # noqa: BLE001
             log.error("insights_panel.export_failed", exc=str(exc))
             return
@@ -431,15 +474,25 @@ class InsightsPanel(QWidget):
             from app.database.connection import get_connection
             from app.repositories.ai_repository import AIRepository
 
-            repo = AIRepository(get_connection())
-            summary = repo.get_final_summary(self._session_id) or ""
-            topics = repo.get_topics(self._session_id)
-            highlights = repo.get_highlights(self._session_id)
+            with closing(get_connection()) as conn:
+                repo = AIRepository(conn, self._source_type)
+                summary = repo.get_final_summary(self._session_id) or ""
+                topics = repo.get_topics(self._session_id)
+                highlights = repo.get_highlights(self._session_id)
+                analyzed, current = repo.revisions(self._session_id)
+
         except Exception as exc:  # noqa: BLE001
             log.error("insights_panel.load_failed", exc=str(exc))
+            self._has_previous = False
             self.apply_error(self._session_id or "", str(exc))
             return
 
+        self._has_previous = bool(summary)
+        self.notice.setText(
+            f"⚠ Análise desatualizada · versão {analyzed}, texto atual {current}. Clique em Regerar para atualizar."
+            if analyzed != current
+            else ""
+        )
         # Resumo — renderiza markdown
         self._txt_resumo.setPlainText(summary)
 
