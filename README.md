@@ -6,7 +6,7 @@
 
 Transcribe a recording or a live meeting on your computer. Click a timestamp to hear what was said, correct the speaker or wording, then export searchable text or subtitles. TranscreveAI is a desktop app with a Brazilian Portuguese interface. It runs **faster-whisper** locally without an API key.
 
-[Getting started](#getting-started) · [Record a meeting](#record-a-meeting) · [User manual in Portuguese](MANUAL.md) · [Português](README.pt-BR.md)
+[Download v0.2.0](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0) · [Getting started](#getting-started) · [Record a meeting](#record-a-meeting) · [User manual in Portuguese](MANUAL.md) · [Português](README.pt-BR.md)
 
 ![Transcript editor with a search for “material”, a selected speaker turn, playback controls and the original version available to restore](docs/images/revisao.png)
 
@@ -42,7 +42,22 @@ Transcribe a recording or a live meeting on your computer. Click a timestamp to 
 
 **Upgrading an existing installation?** Close the app and [back up the database and recording folders](docs/setup.md#atualização-e-recuperação) first. The app creates a database backup before migrating an older history to schema 6. That backup does not include audio.
 
-Install Git, **Python 3.11 or 3.12** with SQLite FTS5, and **FFmpeg** with `ffprobe` on your `PATH`. Linux also needs PortAudio. See the [Windows and Linux setup guide](docs/setup.md) for system packages. Run these commands in a graphical desktop session.
+Install **Python 3.11 or 3.12** with SQLite FTS5, and **FFmpeg** with `ffprobe` on your `PATH`. Linux also needs PortAudio. See the [Windows and Linux setup guide](docs/setup.md) for system packages. Use a graphical desktop session. Choose the wheel or the source installation below.
+
+### Install the stable release
+
+Download the [v0.2.0 Python wheel](https://github.com/ddcsilva/TranscreveAI/releases/download/v0.2.0/transcreve_ai-0.2.0-py3-none-any.whl). Activate a virtual environment and run these commands from the download folder.
+
+```sh
+python -m pip install ./transcreve_ai-0.2.0-py3-none-any.whl
+transcreve-ai
+```
+
+For system audio capture, install the wheel with `python -m pip install "./transcreve_ai-0.2.0-py3-none-any.whl[loopback]"`. The [release page](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0) includes checksums and a [validation report in Portuguese](https://github.com/ddcsilva/TranscreveAI/releases/download/v0.2.0/VALIDACAO.md).
+
+### Run from source
+
+With Git installed, clone the repository and open its directory.
 
 ```sh
 git clone https://github.com/ddcsilva/TranscreveAI.git
@@ -102,6 +117,8 @@ python -m app.main
 The screenshots use synthetic Portuguese speech on Linux. The queue shows `small` on CPU. The history and editor show `turbo` on CUDA with fictional speaker names added during review.
 
 ### Record a meeting
+
+If you installed the wheel with `loopback`, open `transcreve-ai`. From a source checkout, run the following command.
 
 ```sh
 uv run --locked --extra loopback transcreve-ai

@@ -6,7 +6,7 @@
 
 Transcreva uma gravação ou reunião ao vivo no seu computador. Clique no horário para ouvir o que foi dito, corrija o texto ou o nome de quem falou e exporte a transcrição ou as legendas. O TranscreveAI é um aplicativo desktop em português brasileiro que executa o **faster-whisper** localmente, sem chave de API.
 
-[Como começar](#como-começar) · [Gravar uma reunião](#gravar-uma-reunião) · [Manual de uso](MANUAL.md) · [English](README.md)
+[Baixar v0.2.0](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0) · [Como começar](#como-começar) · [Gravar uma reunião](#gravar-uma-reunião) · [Manual de uso](MANUAL.md) · [English](README.md)
 
 ![Editor com busca por “material”, uma fala selecionada, controles de reprodução e a versão original disponível para restauração](docs/images/revisao.png)
 
@@ -42,7 +42,22 @@ Transcreva uma gravação ou reunião ao vivo no seu computador. Clique no horá
 
 **Já usa o aplicativo?** Feche-o e [faça uma cópia do banco e das pastas de gravação](docs/setup.md#atualização-e-recuperação) antes de atualizar. O aplicativo cria uma cópia do banco antes de migrar um histórico antigo para o esquema 6. Essa cópia não inclui o áudio.
 
-Instale Git, **Python 3.11 ou 3.12** com SQLite FTS5 e **FFmpeg** com `ffprobe` no `PATH`. No Linux, instale também o PortAudio. O [guia de instalação para Windows e Linux](docs/setup.md) lista os pacotes do sistema. Execute os comandos em uma sessão gráfica.
+Instale **Python 3.11 ou 3.12** com SQLite FTS5 e **FFmpeg** com `ffprobe` no `PATH`. No Linux, instale também o PortAudio. O [guia de instalação para Windows e Linux](docs/setup.md) lista os pacotes do sistema. Use uma sessão gráfica e escolha a instalação pelo pacote ou pelo código-fonte.
+
+### Instalar a versão estável
+
+Baixe o [pacote wheel da v0.2.0](https://github.com/ddcsilva/TranscreveAI/releases/download/v0.2.0/transcreve_ai-0.2.0-py3-none-any.whl). Ative um ambiente virtual e execute estes comandos na pasta do arquivo baixado.
+
+```sh
+python -m pip install ./transcreve_ai-0.2.0-py3-none-any.whl
+transcreve-ai
+```
+
+Para capturar o áudio do sistema, instale o pacote com `python -m pip install "./transcreve_ai-0.2.0-py3-none-any.whl[loopback]"`. A [página da versão](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0) inclui as somas de verificação e o [relatório de validação](https://github.com/ddcsilva/TranscreveAI/releases/download/v0.2.0/VALIDACAO.md).
+
+### Executar pelo código-fonte
+
+Com o Git instalado, clone o repositório e entre na pasta do projeto.
 
 ```sh
 git clone https://github.com/ddcsilva/TranscreveAI.git
@@ -102,6 +117,8 @@ python -m app.main
 As telas usam fala sintetizada em português, em Linux. A fila mostra `small` em CPU. O histórico e o editor mostram `turbo` em CUDA com nomes fictícios atribuídos na revisão.
 
 ### Gravar uma reunião
+
+Se instalou o pacote com `loopback`, abra o programa com `transcreve-ai`. Se usa o código-fonte, execute o comando abaixo na pasta do projeto.
 
 ```sh
 uv run --locked --extra loopback transcreve-ai
