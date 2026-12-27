@@ -1,132 +1,113 @@
 # TranscreveAI
 
-Plataforma desktop **local-first** de transcrição automática com Whisper. Interface gráfica em **PySide6**, motor de IA em **faster-whisper** (CTranslate2), pré-processamento de áudio com **Silero VAD** e **FFmpeg**. Diarização e alinhamento por palavra disponíveis via **WhisperX** (extras opcionais).
+[![CI](https://github.com/ddcsilva/TranscreveAI/actions/workflows/ci.yml/badge.svg)](https://github.com/ddcsilva/TranscreveAI/actions/workflows/ci.yml)
+[![Python 3.11 e 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776ab)](pyproject.toml)
+[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-287a57)](LICENSE)
 
-Foco: máxima performance local em GPU NVIDIA (CUDA + float16), com fallback seguro para CPU (int8). **Nenhum áudio sai da máquina por padrão.**
+Aplicativo desktop em português para transformar áudio e vídeo em texto pesquisável e legendas. O reconhecimento de fala roda na máquina com **faster-whisper**. Depois de baixar o modelo, você pode transcrever arquivos sem conexão e sem chave de API.
 
----
+![Transcrição de uma reunião de demonstração, com quatro trechos em português e horários de início e fim](docs/images/transcricao.png)
 
-## Funcionalidades
+## O que você pode fazer
 
-- **Transcrição offline** de arquivos de áudio e vídeo (mp4, mkv, avi, mp3, wav, m4a, flac…)
-- **Fila de jobs** com progresso em tempo real, cancelamento e histórico persistente
-- **Diarização opcional** (identifica "quem está falando") via WhisperX / pyannote
-- **Exportação em múltiplos formatos:** TXT, Markdown, JSON, SRT e VTT
-- **Tempo real híbrido (local/cloud)** com providers plugáveis e 5 perfis operacionais (Economy → Ultra Realtime). Veja [docs/hybrid-realtime.md](docs/hybrid-realtime.md).
-- **Histórico** completo em SQLite (WAL mode)
-- **UI responsiva:** a interface nunca trava — processamento em QThread dedicado
-- **Drag & drop** de arquivos direto na tabela de jobs
+- Arrastar gravações para a fila, acompanhar o progresso e cancelar tarefas.
+- Transcrever pelo microfone ou capturar a saída de áudio do sistema com o complemento de loopback.
+- Ajustar o idioma, normalizar o volume e marcar o início e o fim de cada palavra.
+- Localizar falas no histórico com busca textual do SQLite e reexportar sem processar a mídia outra vez.
+- Gerar resumos, tópicos e destaques com Ollama local ou, mediante autorização, Google Gemini.
 
----
+| Saída | Uso |
+| --- | --- |
+| TXT | Ler, copiar ou revisar o texto |
+| Markdown | Documentar uma reunião com horários e falantes |
+| JSON | Integrar segmentos, palavras e metadados a outros programas |
+| SRT e WebVTT | Sincronizar legendas em reprodutores e páginas web |
 
-## Pré-requisitos
+## Como executar
 
-| Componente | Versão mínima |
-|---|---|
-| Python | **3.11 ou 3.12** (3.13+ sem suporte stable no ctranslate2) |
-| FFmpeg + ffprobe | qualquer versão recente no `PATH` |
-| GPU NVIDIA (opcional) | drivers CUDA 12.x — muito recomendado para velocidade |
-| Token Hugging Face | apenas para diarização pyannote |
+Instale **Python 3.11 ou 3.12**, Git e **FFmpeg** com `ffprobe` no `PATH`. No Linux, instale também o PortAudio. A [instalação detalhada](docs/setup.md) inclui os comandos para Windows e Linux.
 
-> **Instalação do FFmpeg no Windows:**
-> ```powershell
-> winget install yt-dlp.FFmpeg
-> ```
-
----
-
-## Instalação (Windows / PowerShell)
-
-```powershell
-# 1. Clone o repositório
-git clone https://github.com/SEU_USUARIO/TranscreveAI.git
+```sh
+git clone https://github.com/ddcsilva/TranscreveAI.git
 cd TranscreveAI
-
-# 2. Crie o ambiente virtual (use Python 3.11 ou 3.12)
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-# 3. Atualize o pip
-python -m pip install --upgrade pip
-
-# 4. Instale o PyTorch com CUDA (para GPU NVIDIA). Pule se for CPU-only.
-pip install torch --index-url https://download.pytorch.org/whl/cu121
-
-# 5. Instale o projeto
-pip install -e .
-
-# 6. (Opcional) Extras: diarização, WhisperX, captura de áudio do sistema
-pip install -e ".[whisperx,diarization,loopback]"
-
-# 7. Configure o ambiente
-Copy-Item .env.example .env
-# Edite .env para ajustar caminhos, token HF, etc.
 ```
 
----
+Com [uv](https://docs.astral.sh/uv/), os comandos a seguir usam as versões registradas no repositório.
 
-## Executar
+```sh
+uv sync --locked --python 3.12
+uv run --locked python scripts/verify_env.py
+uv run --locked transcreve-ai
+```
 
-**Opção A — lançador visual (duplo clique):**  
-`TranscreveAI.bat`
+<details>
+<summary>Instalação com venv e pip</summary>
 
-**Opção B — PowerShell:**
+**Windows · PowerShell**
+
 ```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e .
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-O primeiro uso baixa automaticamente o modelo Whisper selecionado (large-v3 ~3 GB). Os modelos ficam em `~/.cache/huggingface/hub/`.
+Após a instalação, também é possível abrir o aplicativo pelo arquivo `TranscreveAI.bat`.
 
----
+**Linux · Bash**
 
-## Estrutura do projeto
-
-```
-TranscreveAI/
-├── app/
-│   ├── core/          # Eventos, configurações, runtime detection
-│   ├── database/      # SQLite + migrações
-│   ├── exports/       # TXT, MD, JSON, SRT, VTT
-│   ├── transcription/ # Pipeline Whisper, VAD, schemas
-│   ├── ui/            # PySide6: main_window, estilos
-│   └── workers/       # QThread, JobQueue
-├── docs/              # Documentação técnica
-├── scripts/           # Utilitários de desenvolvimento
-├── tests/             # Testes unitários (pytest)
-├── MANUAL.md          # Manual do usuário em pt-BR
-├── pyproject.toml
-└── TranscreveAI.bat   # Lançador Windows
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+python -m app.main
 ```
 
----
+</details>
 
-## Testes
+### Primeira transcrição
 
-```powershell
-pytest
+1. Abra **Configurações**. O modelo padrão é `turbo`. Para experimentar em CPU, selecione `small`, lote 1 e o idioma da gravação.
+2. Pressione **Ctrl+O** e escolha um arquivo curto. O primeiro uso de cada modelo exige acesso ao Hugging Face.
+3. Selecione a linha concluída e pressione **Ctrl+E** para escolher os formatos e a pasta.
+4. Na aba **Sessões**, procure uma frase e clique duas vezes no resultado para consultar os segmentos.
+
+![Sessão salva com idioma, duração, modelo e trechos disponíveis para reexportação](docs/images/sessoes.png)
+
+As duas capturas mostram uma execução em Linux, com CPU, modelo `small` e fala sintetizada em português para esta demonstração.
+
+## Privacidade e recursos opcionais
+
+A instalação básica funciona sem `.env`. O histórico e os registros ficam em `~/.transcreveai/` por padrão. **O banco local não é criptografado pelo aplicativo.** O JSON pode incluir o caminho do arquivo original. Revise o conteúdo antes de compartilhá-lo.
+
+| Recurso | Onde os dados são processados |
+| --- | --- |
+| Arquivos e perfis locais | No computador, com FFmpeg, Silero VAD e Whisper |
+| Identificação de falantes | Localmente com pyannote.audio e acesso inicial ao modelo |
+| Insights com Ollama | No servidor configurado, por padrão em localhost |
+| Insights com Gemini | Texto enviado ao Google |
+| Ultra Realtime | Áudio enviado ao Deepgram |
+
+As opções de nuvem ficam desativadas por padrão. Consulte [configuração e credenciais](docs/setup.md#recursos-opcionais) antes de habilitá-las. Revise nomes, números e decisões antes de usar uma transcrição ou um resumo como registro definitivo.
+
+## Arquitetura
+
+A interface usa **PySide6**. Uma fila FIFO entrega arquivos a um worker em **QThread**. O FFmpeg converte a mídia em áudio mono de 16 kHz, o **CTranslate2** executa o modelo e o **SQLite FTS5** indexa os segmentos para busca. A geração de insights usa um loop separado de **asyncio**.
+
+[Manual de uso](MANUAL.md) · [Arquitetura e persistência](docs/architecture.md) · [Perfis de captura](docs/hybrid-realtime.md)
+
+## Desenvolvimento
+
+```sh
+uv sync --locked --extra dev
+uv run --locked --extra dev ruff check
+uv run --locked --extra dev ruff format --check
+uv run --locked --extra dev python -m pytest -q
 ```
 
----
+Em Linux sem tela, defina `QT_QPA_PLATFORM=offscreen`. A suíte exercita a interface, o SQLite e a decodificação real com FFmpeg e PyAV. Os testes automatizados simulam a inferência do modelo e as chamadas externas. O [CI](.github/workflows/ci.yml) também gera um wheel nas duas versões de Python.
 
-## Documentação adicional
+## Créditos e licença
 
-| Documento | Conteúdo |
-|---|---|
-| [MANUAL.md](MANUAL.md) | Manual completo do usuário em pt-BR |
-| [docs/architecture.md](docs/architecture.md) | Arquitetura, tecnologias e fluxos de dados |
-| [docs/setup.md](docs/setup.md) | Instalação detalhada (CUDA, FFmpeg, tokens HF) |
+O [histórico original](https://github.com/ddcsilva/TranscreveAI/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) registra os commits de Danilo Silva. O projeto usa [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) e [pyannote.audio](https://github.com/pyannote/pyannote-audio).
 
----
-
-## Limitações conhecidas (MVP)
-
-- **Python 3.14:** não suportado (ctranslate2 sem wheels). Use Python 3.11 ou 3.12.
-- **Captura loopback (áudio do sistema):** requer o extra `loopback` e pode variar conforme driver de áudio.
-- **Diarização:** requer token do Hugging Face e aceite dos termos dos modelos pyannote.
-- **Tempo real:** usa chunking com VAD; latência varia conforme modelo. `distil-large-v3` recomendado.
-
----
-
-## Licença
-
-MIT — veja [LICENSE](LICENSE).
+Código sob [licença MIT](LICENSE). Bibliotecas e modelos mantêm suas próprias licenças e condições de uso.
