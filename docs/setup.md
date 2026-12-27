@@ -25,7 +25,7 @@ Se a versão padrão do Python for diferente, o uv pode instalar o interpretador
 
 ## Ambiente do projeto
 
-Siga os [comandos do README](../README.md#como-executar). Com o ambiente virtual ativo, verifique as dependências antes de abrir o aplicativo.
+Siga os [comandos do README](../README.pt-BR.md#como-começar). Com o ambiente virtual ativo, verifique as dependências antes de abrir o aplicativo.
 
 ```sh
 python scripts/verify_env.py

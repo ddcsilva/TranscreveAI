@@ -1,41 +1,55 @@
 # TranscreveAI
 
 [![CI](https://github.com/ddcsilva/TranscreveAI/actions/workflows/ci.yml/badge.svg)](https://github.com/ddcsilva/TranscreveAI/actions/workflows/ci.yml)
-[![Python 3.11 e 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776ab)](pyproject.toml)
-[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-287a57)](LICENSE)
+[![Python 3.11 and 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-57606A?style=flat)](pyproject.toml)
+[![License MIT](https://img.shields.io/badge/License-MIT-57606A?style=flat)](LICENSE)
 
-Aplicativo desktop em português para transcrever arquivos e reuniões, revisar falas ouvindo o áudio e exportar texto e legendas. O reconhecimento de fala roda na máquina com **faster-whisper**. Depois de baixar o modelo, você pode transcrever arquivos sem conexão e sem chave de API.
+Transcribe a recording or a live meeting on your computer. Click a timestamp to hear what was said, correct the speaker or wording, then export searchable text or subtitles. TranscreveAI is a desktop app with a Brazilian Portuguese interface. It runs **faster-whisper** locally without an API key.
 
-![Transcrição de uma reunião de demonstração, com quatro trechos em português e horários de início e fim](docs/images/transcricao.png)
+[Getting started](#getting-started) · [Record a meeting](#record-a-meeting) · [User manual in Portuguese](MANUAL.md) · [Português](README.pt-BR.md)
 
-## O que você pode fazer
+![Transcript editor with a search for “material”, a selected speaker turn, playback controls and the original version available to restore](docs/images/revisao.png)
 
-- Arrastar gravações para a fila, acompanhar o progresso e cancelar tarefas.
-- Transcrever o microfone, a saída do sistema ou ambos. Nos perfis locais, você pode salvar as duas faixas sincronizadas e ouvi-las separadamente.
-- Corrigir texto e falantes, comparar versões automáticas e restaurar o original.
-- Proteger gravações e escolher entre exclusão manual e limpeza por prazo.
-- Ajustar o idioma, normalizar o volume e marcar o início e o fim de cada palavra.
-- Separar as falas de uma gravação com rótulos anônimos, mesmo quando o Whisper reúne várias vozes em um trecho.
-- Localizar falas no histórico com busca textual do SQLite e reexportar sem processar a mídia outra vez.
-- Gerar resumos, tópicos e destaques com Ollama local ou, mediante autorização, Google Gemini. Ao editar, você decide quando atualizar a análise.
+## Features
 
-| Saída | Uso |
+- Drop audio or video files into a queue, track progress and cancel jobs. Choose a language, normalize volume and enable word timestamps.
+- Separate speakers with anonymous labels, even when Whisper groups several voices into one segment. Rename a speaker in one turn or across the session.
+- Record the microphone and system output separately, then mute either track or adjust its playback volume. Protect selected recordings from automatic deletion.
+- Search the current transcript, compare saved versions and restore the original. Export again without running recognition a second time.
+- Generate summaries, topics and highlights with Ollama or Google Gemini. After an edit, the app flags the previous analysis and waits for you to request an update.
+
+| Export | What you get |
 | --- | --- |
-| TXT | Ler, copiar ou revisar o texto |
-| Markdown | Documentar uma reunião com horários e falantes |
-| JSON | Integrar segmentos, palavras e metadados a outros programas |
-| SRT e WebVTT | Sincronizar legendas em reprodutores e páginas web |
+| TXT | Plain text for reading and copying |
+| Markdown | Meeting notes with timestamps and speakers |
+| JSON | Segments, metadata and optional word timestamps |
+| SRT and WebVTT | Timed subtitles for media players and websites |
 
-## Como executar
+## Tech stack
 
-Instale **Python 3.11 ou 3.12**, Git e **FFmpeg** com `ffprobe` no `PATH`. No Linux, instale também o PortAudio. A [instalação detalhada](docs/setup.md) inclui os comandos para Windows e Linux.
+| Component | Technology | Role |
+| --- | --- | --- |
+| Desktop | Python, PySide6 | A Qt worker processes files in queue order while the interface stays responsive |
+| Audio | FFmpeg, sounddevice, SoundCard | Media decoding, microphone input and optional system audio capture |
+| Speech | faster-whisper, CTranslate2, Silero VAD | Local recognition and voice activity detection on CPU or NVIDIA GPU |
+| Speaker labels | sherpa-onnx | Optional local diarization using two models verified with SHA-256 |
+| History | SQLite FTS5 | Sessions, revisions and full-text search |
+| Analysis | asyncio, Ollama, Gemini | Optional language model requests on a separate event loop |
+
+<a id="como-executar"></a>
+
+## Getting started
+
+**Upgrading an existing installation?** Close the app and [back up the database and recording folders](docs/setup.md#atualização-e-recuperação) first. The app creates a database backup before migrating an older history to schema 6. That backup does not include audio.
+
+Install Git, **Python 3.11 or 3.12** with SQLite FTS5, and **FFmpeg** with `ffprobe` on your `PATH`. Linux also needs PortAudio. See the [Windows and Linux setup guide](docs/setup.md) for system packages. Run these commands in a graphical desktop session.
 
 ```sh
 git clone https://github.com/ddcsilva/TranscreveAI.git
 cd TranscreveAI
 ```
 
-Com [uv](https://docs.astral.sh/uv/), os comandos a seguir usam as versões registradas no repositório.
+Use [uv](https://docs.astral.sh/uv/) to install the locked dependencies and open the app.
 
 ```sh
 uv sync --locked --python 3.12
@@ -44,7 +58,7 @@ uv run --locked transcreve-ai
 ```
 
 <details>
-<summary>Instalação com venv e pip</summary>
+<summary>Install with venv and pip</summary>
 
 **Windows · PowerShell**
 
@@ -54,7 +68,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-Após a instalação, também é possível abrir o aplicativo pelo arquivo `TranscreveAI.bat`.
+After installation, `TranscreveAI.bat` also starts the app.
 
 **Linux · Bash**
 
@@ -67,56 +81,57 @@ python -m app.main
 
 </details>
 
-### Primeira transcrição
+## Usage
 
-1. Abra **Configurações**. O modelo padrão é `turbo`. Para experimentar em CPU, selecione `small`, lote 1 e o idioma da gravação.
-2. Pressione **Ctrl+O** e escolha um arquivo curto. O primeiro uso de cada modelo exige acesso ao Hugging Face.
-3. Selecione a linha concluída e pressione **Ctrl+E** para escolher os formatos e a pasta.
-4. Na aba **Sessões**, procure uma frase e clique duas vezes no resultado para consultar os segmentos.
+### Transcribe and review a file
 
-![Sessão salva com idioma, duração, modelo e trechos disponíveis para reexportação](docs/images/sessoes.png)
+1. Open **Configurações** (settings). The default model is `turbo`. For a CPU trial, choose `small`, batch size 1 and the recording language. Each model needs a first download from Hugging Face. You can then transcribe files offline.
+2. Press **Ctrl+O** and choose a short recording. Wait for **concluído** and the timestamped transcript.
+3. Open **Sessões**, search for a phrase and double-click the result. Choose **Revisar e ouvir**. Click the timestamp to listen. Double-click a name or sentence to edit it.
+4. Once **Salvo** appears, finish the review and use **Reexportar**. The search index and new exports reflect your edits. To export several formats from the queue, select the completed row and press **Ctrl+E**.
 
-### Revisar uma reunião
+<details>
+<summary>See the completed job and saved session</summary>
 
-Abra **Revisar e ouvir**. Clique no horário para conferir uma fala. Dê um duplo clique no texto ou no nome do falante para corrigir o trecho. Quando aparecer **Salvo**, a busca e as novas exportações já usam a versão atual. O original continua na lista de versões.
+![Completed transcription with four timestamped passages in Portuguese](docs/images/transcricao.png)
 
-![Editor de uma reunião fictícia com busca, falantes corrigidos, reprodutor e histórico de versões](docs/images/revisao.png)
+![Saved meeting with model, language, duration and four speaker turns](docs/images/sessoes.png)
 
-As telas usam falas sintetizadas em português, em Linux. A primeira mostra uma transcrição com `small` em CPU. Nas demais, a reunião foi processada com `turbo` em CUDA, com nomes fictícios atribuídos na revisão.
+</details>
 
-### Guardar o áudio de uma chamada
+The screenshots use synthetic Portuguese speech on Linux. The queue shows `small` on CPU. The history and editor show `turbo` on CUDA with fictional speaker names added during review.
 
-Inicie com `uv run --locked --extra loopback transcreve-ai`. Em **Tempo Real**, escolha um perfil local e **Microfone + sistema**. Confira as fontes em **Testar níveis**. Para guardar o áudio, obtenha autorização dos participantes, marque **Salvar áudio desta sessão** e confirme ao iniciar. A gravação e a limpeza automática começam desativadas.
+### Record a meeting
 
-A saída inclui outros aplicativos e notificações. As duas faixas ocupam cerca de 230 MB por hora. Veja [retenção, recuperação e exclusão](MANUAL.md#biblioteca-de-gravações).
+```sh
+uv run --locked --extra loopback transcreve-ai
+```
 
-## Privacidade e recursos opcionais
+Get permission from participants first. Under **Tempo Real**, choose a local profile and **Microfone + sistema**. Use **Testar níveis por 3 s** to check both inputs. To keep the audio, select **Salvar áudio desta sessão** and confirm when starting. Wait for **Finalizando** to finish before exporting.
 
-A instalação básica funciona sem `.env`. O histórico e os registros ficam em `~/.transcreveai/` por padrão. **O aplicativo não criptografa o banco, as cópias de migração ou as gravações.** O JSON pode incluir o caminho do arquivo original. Revise o conteúdo antes de compartilhá-lo.
+Recording and automatic deletion are off by default. The two WAV tracks use about 230 MB per hour. System audio includes other apps and notifications. All remote participants share that track. See [retention, recovery and deletion](MANUAL.md#biblioteca-de-gravações).
 
-| Recurso | Onde os dados são processados |
-| --- | --- |
-| Arquivos e perfis locais | No computador, com FFmpeg, Silero VAD e Whisper |
-| Identificação de falantes | No computador, com sherpa-onnx e dois modelos públicos verificados por SHA-256 |
-| Insights com Ollama | No servidor configurado, por padrão em localhost |
-| Insights com Gemini | Texto enviado ao Google |
-| Ultra Realtime | Áudio enviado ao Deepgram |
+### Privacy and optional services
 
-Para usar CUDA em Linux x86-64, identificar falantes e capturar o áudio do sistema, inclua os complementos ao iniciar o aplicativo.
+The base installation works without a `.env` file. History and logs default to `~/.transcreveai/`. **The app does not encrypt the database, backups or recordings.** JSON exports can include the original file path. Check names, numbers and decisions before sharing transcripts or summaries.
+
+Cloud access is off by default. Ollama uses the configured server, initially localhost. Gemini sends transcript text to Google. The **Ultra Realtime** profile streams one audio source to Deepgram. Review [optional dependencies, credentials and permissions](docs/setup.md#recursos-opcionais) before enabling these services.
+
+For CUDA on Linux x86-64, speaker labels and system audio capture, keep all three extras in the launch command.
 
 ```sh
 uv run --locked --extra gpu --extra diarization --extra loopback transcreve-ai
 ```
 
-As opções de nuvem ficam desativadas por padrão. Consulte [configuração e credenciais](docs/setup.md#recursos-opcionais) antes de habilitá-las. Revise nomes, números e decisões antes de usar uma transcrição ou um resumo como registro definitivo.
+## Technical decisions
 
-## Arquitetura
+**One transcript, two tracks.** The app reads 20 ms of audio at a time to reduce input buffering. It aligns the sources in 100 ms blocks at 16 kHz and sends one mix to Whisper. Saving each source before overlapping recognition windows avoids duplicating the audio. Overlapping speech can still require manual correction.
 
-A interface usa **PySide6**. Uma fila FIFO entrega arquivos a um worker em **QThread**. O FFmpeg converte a mídia em áudio mono de 16 kHz, o **CTranslate2** executa o modelo e o **SQLite FTS5** indexa os segmentos para busca. A geração de insights usa um loop separado de **asyncio**.
+**Recoverable edits.** Each saved version stores its differences from the original. Restoring a version creates a new revision when the content changes. Editing a sentence removes its outdated word timestamps from JSON while preserving the segment times.
 
-[Notas da versão](CHANGELOG.md) · [Manual de uso](MANUAL.md) · [Arquitetura e persistência](docs/architecture.md) · [Perfis de captura](docs/hybrid-realtime.md)
+[Architecture](docs/architecture.md) · [Capture profiles](docs/hybrid-realtime.md) · [Release notes](CHANGELOG.md)
 
-## Desenvolvimento
+## Tests
 
 ```sh
 uv sync --locked --extra dev
@@ -126,10 +141,10 @@ uv run --locked --extra dev ruff format --check
 uv run --locked --extra dev python -m pytest -q
 ```
 
-Em Linux sem tela, defina `QT_QPA_PLATFORM=offscreen`. A suíte exercita a interface, o SQLite e a decodificação real com FFmpeg e PyAV. Os testes automatizados simulam a inferência do modelo e as chamadas externas. O [CI](.github/workflows/ci.yml) audita as dependências de todos os complementos e gera um wheel nas duas versões de Python.
+On a headless Linux host, set `QT_QPA_PLATFORM=offscreen`. The [CI workflow](.github/workflows/ci.yml) runs the suite and builds a wheel on Linux and Windows with Python 3.11 and 3.12. It audits the lockfile including extras. The tests exercise Qt, SQLite, FFmpeg and PyAV with simulated audio devices, inference and external services. A separate [acoustic check](docs/hybrid-realtime.md#teste-acústico-opcional) uses real speakers and a microphone only when explicitly started.
 
-## Créditos e licença
+## Origin and credits
 
-O [histórico original](https://github.com/ddcsilva/TranscreveAI/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) registra os commits de Danilo Silva. O projeto usa [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) e [pyannote.audio](https://github.com/pyannote/pyannote-audio) como origem do modelo de segmentação. A diarização usa [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html) com pyannote segmentation 3.0 (CNRS) e ERes2Net do [3D-Speaker](https://github.com/modelscope/3D-Speaker).
+The [original commit history](https://github.com/ddcsilva/TranscreveAI/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) records Danilo Silva’s work on the desktop queue, real-time capture and text analysis. TranscreveAI uses [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/) and [Qt for Python](https://doc.qt.io/qtforpython-6/). Speaker diarization uses [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html), [pyannote.audio](https://github.com/pyannote/pyannote-audio) segmentation 3.0 (CNRS) and ERes2Net from [3D-Speaker](https://github.com/modelscope/3D-Speaker).
 
-Código sob [licença MIT](LICENSE). Bibliotecas e modelos mantêm suas próprias licenças e condições de uso.
+[Danilo Silva](https://github.com/ddcsilva) · [MIT license](LICENSE). Dependencies and models retain their own licenses and terms of use.

@@ -1,6 +1,6 @@
 # Manual do TranscreveAI
 
-[Instalação](docs/setup.md) · [Perfis de tempo real](docs/hybrid-realtime.md) · [Início](README.md)
+[Instalação](docs/setup.md) · [Perfis de tempo real](docs/hybrid-realtime.md) · [Início](README.pt-BR.md)
 
 ## Transcrever uma gravação
 
