@@ -92,10 +92,12 @@ def test_review_save_close_stale_notice_and_audio_only(meeting, monkeypatch):
 
 
 def test_player_seek_mute_and_unavailable_output(meeting, monkeypatch):
+    import sys
     from contextlib import nullcontext
     from unittest.mock import Mock
 
-    import sounddevice
+    sounddevice = Mock()
+    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
 
     paths = media_paths(meeting, "demo")
     player = Player(paths)
@@ -154,11 +156,13 @@ def test_async_stop_on_close_is_responsive(meeting, monkeypatch, tmp_path):
 
 def test_pause_resume_video_and_missing_file(meeting, tmp_path, monkeypatch):
     import subprocess
+    import sys
     import threading
     from contextlib import nullcontext
     from unittest.mock import Mock
 
-    import sounddevice
+    sounddevice = Mock()
+    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
 
     video = tmp_path / "demo.mkv"
     audio = media_paths(meeting, "demo")["mic"]
