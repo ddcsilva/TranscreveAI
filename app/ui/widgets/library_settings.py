@@ -1,6 +1,7 @@
 """Preferências e limpeza da biblioteca de reuniões."""
 
 from contextlib import closing
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from app.core.config import get_settings
 from app.database.connection import get_connection
-from app.database.library import Preferences, cleanup, due_sessions
+from app.database.library import Preferences, cleanup, due_sessions, recover_interrupted
 from app.ui.tasks import Tasks
 
 
@@ -26,9 +27,17 @@ def maintain(prefs=None):
     with closing(get_connection()) as conn:
         if prefs:
             prefs.save(conn)
+        recover_interrupted(conn)
         pending = cleanup(conn)
+        files = [
+            str(Path(row["root"]) / row["folder"] / (row["source"] + ".wav"))
+            for row in conn.execute("SELECT * FROM pending_deletions")
+        ]
+        unavailable = conn.execute(
+            "SELECT count(*) FROM recording_tracks t JOIN realtime_sessions s ON s.id=t.session_id WHERE state='writing' AND s.status!='running'"
+        ).fetchone()[0]
         size = conn.execute("SELECT coalesce(sum(frames),0)*2 FROM recording_tracks").fetchone()[0]
-        return pending, size
+        return pending, size, files, unavailable
 
 
 class LibrarySettings(QGroupBox):
@@ -102,9 +111,30 @@ class LibrarySettings(QGroupBox):
             days = self.custom.value()
         prefs = Preferences(self.path.text().strip(), days, self.limit.value())
         with closing(get_connection()) as conn:
-            due = len(due_sessions(conn, days))
+            affected = due_sessions(conn, days)
+            due = len(affected)
+            titles = [
+                conn.execute(
+                    "SELECT started_at || ' · ' || profile FROM realtime_sessions WHERE id=?",
+                    (sid,),
+                ).fetchone()[0]
+                for sid in affected
+            ]
             old = Preferences.load(conn)
         if days and old.keep_days != days:
+            if titles:
+                info = QMessageBox(self)
+                info.setWindowTitle("Gravações afetadas")
+                info.setText(
+                    f"{due} reunião(ões) perderão o áudio. Confira as datas em UTC nos detalhes."
+                )
+                info.setDetailedText("\n".join(titles))
+                info.setStandardButtons(
+                    QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel
+                )
+                info.setDefaultButton(QMessageBox.StandardButton.Cancel)
+                if info.exec() != QMessageBox.StandardButton.Ok:
+                    return
             yes = QMessageBox.StandardButton.Yes
             cancel = QMessageBox.StandardButton.Cancel
             if (
@@ -132,7 +162,14 @@ class LibrarySettings(QGroupBox):
 
     def done(self, data):
         self.setEnabled(True)
-        pending, size = data
+        pending, size, files, unavailable = data
+        self.status.setToolTip("\n".join(files))
         self.status.setText(
             f"Áudio registrado · {size / 1e6:.1f} MB    |    Faixas com exclusão pendente · {pending}"
+            + (" (passe o mouse para ver os arquivos)" if pending else "")
+            + (
+                f" · {unavailable} faixa(s) para recuperar. Reconecte o disco e verifique as pendências."
+                if unavailable
+                else ""
+            )
         )

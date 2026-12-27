@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
 import stat
 import uuid
@@ -14,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+from PySide6.QtCore import QLockFile
 
 from app.core.config import get_settings
 
@@ -166,6 +168,61 @@ def cleanup(conn, now=None):
     return retry_deletions(conn)
 
 
+def session_lock(conn, sid):
+    """Trava por captura. O Qt verifica o processo proprietário após reinício."""
+    from hashlib import sha256
+
+    name = sha256(sid.encode()).hexdigest()
+    database = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    lock = QLockFile(str(database.parent / f".capture-{name}.lock"))
+    lock.setStaleLockTime(0)
+    if lock.tryLock(0):
+        return lock
+    return None
+
+
+def recover_interrupted(conn):
+    """Uma sessão ativa em outra instância nunca deve ser finalizada pela limpeza."""
+    rows = conn.execute("""SELECT id FROM realtime_sessions WHERE status='running'
+        OR id IN (SELECT session_id FROM recording_tracks WHERE state='writing')""").fetchall()
+    for row in rows:
+        sid = row["id"]
+        lock = session_lock(conn, sid)
+        if lock is None:
+            continue
+        try:
+            for track in tracks(conn, sid):
+                if track["state"] != "writing":
+                    continue
+                try:
+                    path = _directory(track) / (track["source"] + ".wav")
+                    identity = _identity(path)
+                    if identity.split(":")[:2] != track["identity"].split(":")[:2]:
+                        continue
+                    with wave.open(str(path), "rb") as stream:
+                        if (
+                            stream.getnchannels(),
+                            stream.getsampwidth(),
+                            stream.getframerate(),
+                        ) != (1, 2, RATE):
+                            continue
+                        frames = min(stream.getnframes(), max(0, (path.stat().st_size - 44) // 2))
+                except (OSError, ValueError, EOFError, wave.Error):
+                    continue
+                conn.execute(
+                    """UPDATE recording_tracks SET frames=?,identity=?,state='partial',protected=1
+                    WHERE session_id=? AND source=? AND state='writing'""",
+                    (frames, identity, sid, track["source"]),
+                )
+            conn.execute(
+                """UPDATE realtime_sessions SET status='partial',finished_at=COALESCE(finished_at,?)
+                WHERE id=? AND status='running'""",
+                (datetime.now(UTC).isoformat(), sid),
+            )
+        finally:
+            lock.unlock()
+
+
 class Recorder:
     """PCM 16 bits com cabeçalho atualizado por bloco, reproduzível após interrupção."""
 
@@ -177,10 +234,13 @@ class Recorder:
         self.frames = 0
         self._stack = ExitStack()
         self.streams = {}
+        self.files = {}
         token = uuid.uuid4().hex
         root = Preferences.load(conn).root.resolve()
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.directory = root / (datetime.now().strftime("%Y-%m-%d_%H-%M-%S-") + token)
+        if shutil.disk_usage(root).free < 60 * RATE * 2 * len(sources):
+            raise OSError("Espaço insuficiente para um minuto de gravação.")
+        self.directory = root / (datetime.now().strftime("%Y-%m-%d_%H-%M-%S-reuniao-") + token)
         self.directory.mkdir(mode=0o700)
         marker = self.directory / ".owner"
         marker.write_text(token)
@@ -193,7 +253,9 @@ class Recorder:
                     stream = self._stack.enter_context(wave.open(file, "wb"))  # noqa: SIM115
                     stream.setparams((1, 2, RATE, 0, "NONE", ""))
                     stream.writeframes(b"")
+                    file.flush()
                     self.streams[source] = stream
+                    self.files[source] = file
                     conn.execute(
                         """INSERT INTO recording_tracks(session_id,source,root,folder,token,identity)
                         VALUES(?,?,?,?,?,?)""",
@@ -214,6 +276,7 @@ class Recorder:
         for name, stream in self.streams.items():
             pcm = (np.clip(blocks[name], -1, 1) * 32767).astype("<i2")
             stream.writeframes(pcm.tobytes())
+            self.files[name].flush()
         self.frames += size
 
     def close(self, partial=False):

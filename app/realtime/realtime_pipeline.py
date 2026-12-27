@@ -14,10 +14,12 @@ from collections.abc import Callable
 from app.core.config import get_settings
 from app.core.events import SegmentEvent
 from app.core.logging import get_logger
+from app.database.library import Recorder, session_lock
 from app.providers.base import RealtimeProvider
 from app.providers.local import LocalRealtimeProvider
 from app.providers.manager import ProviderManager
 from app.realtime.stabilizer import TranscriptStabilizer
+from app.realtime.sync import AudioRouter
 from app.settings.profiles import Profile
 from app.transcription.schemas import TranscriptionParams
 
@@ -44,16 +46,24 @@ class RealtimePipeline:
         provider: RealtimeProvider | None = None,
         session_id: str | None = None,
         repository: object | None = None,
+        record: bool = False,
     ) -> None:
         self.params = params
         self.on_segment = on_segment
         self.source = source
         self.device = device
         self.window_seconds = window_seconds  # mantido para compat; nao usado pelo provider
-        self.session_id = session_id or f"rt-{uuid.uuid4().hex[:8]}"
+        self.session_id = session_id or f"rt-{uuid.uuid4().hex}"
         self._repository = repository
         self._stop = threading.Event()
-        self._capture: MicrophoneCapture | LoopbackCapture | None = None
+        self._captures = []
+        self.router = None
+        self.partial = False
+        self.record = record
+        self._recorder = None
+        self._persisted = False
+        self._lock = None
+        self._capacity = int(max_buffer_seconds * 10)
         self._stabilizer = TranscriptStabilizer(
             job_id=self.session_id, on_segment=self._emit_segment
         )
@@ -84,6 +94,8 @@ class RealtimePipeline:
         return self._provider
 
     def _emit_segment(self, ev: SegmentEvent) -> None:
+        if self._stop.is_set():
+            return
         try:
             self.on_segment(ev)
         finally:
@@ -91,31 +103,61 @@ class RealtimePipeline:
                 try:
                     self._repository.append_event(self.session_id, ev)
                 except Exception as e:  # noqa: BLE001
+                    self.partial = True
                     log.warning("rt_persist_failed", error=str(e))
 
+    @property
+    def incomplete(self):
+        return bool(
+            self.partial
+            or getattr(self._provider, "partial", False)
+            or (self.router and self.router.partial)
+            or any(c.error for c in self._captures)
+        )
+
     def start(self) -> None:
+        if self.source not in ("mic", "loopback", "mix"):
+            raise ValueError("Fonte de áudio desconhecida.")
+        if (self.record or self.source == "mix") and self._provider.name != "local":
+            raise ValueError("Use um perfil local para combinar fontes ou gravar.")
+        if self.record and self._repository is None:
+            raise ValueError("Gravação requer uma biblioteca.")
         self._stop.clear()
+        sources = ("mic", "loopback") if self.source == "mix" else (self.source,)
         self._provider.start()
-        if self.source == "loopback":
-            self._capture = LoopbackCapture(on_audio=self._provider.feed_audio)
-        else:
-            self._capture = MicrophoneCapture(
-                on_audio=self._provider.feed_audio, device=self.device
-            )
-        if self._repository is not None and self._profile_cfg is not None:
-            try:
+        try:
+            if self._repository is not None:
+                self._lock = session_lock(self._repository.connection, self.session_id)
+                if self._lock is None:
+                    raise RuntimeError("Biblioteca em uso ou sem permissão de escrita.")
+                cfg = self._profile_cfg
                 self._repository.start_session(
                     self.session_id,
-                    profile=self._profile_cfg.profile.value,
+                    profile=cfg.profile.value if cfg else "local",
                     provider=self._provider.name,
-                    model=self._profile_cfg.model,
+                    model=cfg.model if cfg else self.params.model,
                     language=self.params.language,
                     source=self.source,
                 )
-            except Exception as e:  # noqa: BLE001
-                log.warning("rt_session_persist_failed", error=str(e))
-        try:
-            self._capture.start()
+                self._persisted = True
+                if self.record:
+                    self._recorder = Recorder(self._repository.connection, self.session_id, sources)
+            self.router = AudioRouter(
+                sources, self._provider.feed_audio, self._recorder, self._capacity
+            )
+            self.router.start()
+            for name in sources:
+
+                def feed(data, source=name):
+                    self.router.submit(source, data)
+
+                capture = (
+                    MicrophoneCapture(feed, device=self.device)
+                    if name == "mic"
+                    else LoopbackCapture(feed)
+                )
+                self._captures.append(capture)
+                capture.start()
         except Exception:
             self.stop(status="failed")
             raise
@@ -126,22 +168,38 @@ class RealtimePipeline:
             session=self.session_id,
         )
 
-    def stop(self, status: str = "finished") -> None:
-        self._stop.set()
-        if self._capture is not None:
+    def stop(self, status="finished"):
+        if self._stop.is_set():
+            return
+        for capture in reversed(self._captures):
             try:
-                self._capture.stop()
-            except Exception as exc:
-                log.warning("capture_stop_error", error=str(exc))
-            finally:
-                self._capture = None
+                capture.stop()
+            except Exception:
+                self.partial = True
+                log.warning("capture_stop_error")
+        if self.router:
+            self.router.stop()
         try:
             self._provider.stop()
-        except Exception as e:  # noqa: BLE001
-            log.warning("provider_stop_error", error=str(e))
-        if self._repository is not None:
+        except Exception:
+            self.partial = True
+            log.warning("provider_stop_error")
+        self._stop.set()
+        self.partial = self.incomplete
+        if self._recorder:
             try:
+                if not self._recorder.close(self.partial or status == "failed"):
+                    self.partial = True
+            except Exception:
+                self.partial = True
+                log.warning("recorder_close_failed")
+        if self.partial and status == "finished":
+            status = "partial"
+        try:
+            if self._persisted:
                 self._repository.finish_session(self.session_id, status=status)
-            except Exception:  # noqa: BLE001
-                log.warning("rt_session_finish_failed")
-        log.info("realtime_stopped", session=self.session_id)
+        finally:
+            if self._lock:
+                self._lock.unlock()
+        log.info("realtime_stopped", session=self.session_id, status=status)
+        return status

@@ -70,6 +70,7 @@ class MicrophoneCapture:
         sample_rate: int = SAMPLE_RATE,
         block_size: int = BLOCK_SIZE,
     ) -> None:
+        self.error = False
         self._on_audio = on_audio
         self._device = device
         self._sample_rate = sample_rate
@@ -82,6 +83,7 @@ class MicrophoneCapture:
 
         def _cb(indata, frames, time_info, status):  # noqa: ANN001, ARG001
             if status:
+                self.error = True
                 log.debug("sd_status", status=str(status))
             mono = indata[:, 0] if indata.ndim > 1 else indata
             self._on_audio(np.array(mono, dtype=np.float32, copy=True))
@@ -123,6 +125,7 @@ class LoopbackCapture:
         sample_rate: int = SAMPLE_RATE,
         block_size: int = BLOCK_SIZE,
     ) -> None:
+        self.error = False
         self._on_audio = on_audio
         self._sample_rate = sample_rate
         self._block_size = block_size
@@ -163,6 +166,7 @@ class LoopbackCapture:
                         mono = data.mean(axis=1) if data.ndim > 1 else data
                         self._on_audio(np.asarray(mono, dtype=np.float32))
             except Exception as e:  # noqa: BLE001
+                self.error = True
                 if not ready.is_set():
                     errors.append(e)
                     ready.set()
@@ -183,5 +187,29 @@ class LoopbackCapture:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=2)
+            if self._thread.is_alive():
+                self.error = True
             self._thread = None
         log.info("loopback_stopped")
+
+
+def probe_levels(source: str, device: int | None = None, seconds: float = 3):
+    """Amostragem local, somente por ação explícita. Descarta o sinal após medir o pico."""
+    from contextlib import ExitStack
+    from time import sleep
+
+    names = ("mic", "loopback") if source == "mix" else (source,)
+    levels = dict.fromkeys(names, 0.0)
+    with ExitStack() as stack:
+        for name in names:
+
+            def update(block, key=name):
+                levels[key] = max(levels[key], float(np.max(np.abs(block))))
+
+            capture = (
+                MicrophoneCapture(update, device) if name == "mic" else LoopbackCapture(update)
+            )
+            stack.callback(capture.stop)
+            capture.start()
+        sleep(seconds)
+    return levels

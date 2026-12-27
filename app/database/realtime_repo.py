@@ -12,6 +12,10 @@ class RealtimeRepository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
 
+    @property
+    def connection(self):
+        return self._conn
+
     @staticmethod
     def _now() -> str:
         return datetime.now(UTC).isoformat()
@@ -27,7 +31,7 @@ class RealtimeRepository:
         source: str | None,
     ) -> None:
         self._conn.execute(
-            """INSERT OR REPLACE INTO realtime_sessions
+            """INSERT INTO realtime_sessions
                (id, profile, provider, model, language, source, started_at, status)
                VALUES (?, ?, ?, ?, ?, ?, ?, 'running')""",
             (session_id, profile, provider, model, language, source, self._now()),
@@ -63,10 +67,12 @@ class RealtimeRepository:
 
     def session_finals(self, session_id: str) -> list[dict]:
         rows = self._conn.execute(
-            """SELECT seg_index, MAX(revision) AS rev, start_sec, end_sec, text
-               FROM realtime_events
-               WHERE session_id = ? AND is_final = 1
-               GROUP BY seg_index
+            """SELECT seg_index, revision AS rev, start_sec, end_sec, text
+               FROM realtime_events ev
+               WHERE session_id = ? AND is_final = 1 AND id=(
+                 SELECT e.id FROM realtime_events e WHERE e.session_id=ev.session_id
+                 AND e.seg_index=ev.seg_index AND e.is_final=1 ORDER BY e.revision DESC,e.id DESC LIMIT 1
+               )
                ORDER BY seg_index""",
             (session_id,),
         ).fetchall()

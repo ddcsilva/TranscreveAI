@@ -6,7 +6,7 @@ import datetime
 import sqlite3
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QDragEnterEvent, QDropEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -41,6 +41,7 @@ from app.core.events import JobStatus, JobStatusEvent, ProgressEvent, SegmentEve
 from app.core.logging import get_logger
 from app.core.runtime import RuntimeInfo, probe_runtime, resolve_compute_type, resolve_device
 from app.transcription.schemas import TranscriptionParams
+from app.ui.tasks import Tasks
 from app.workers.job_queue import JobQueue
 from app.workers.qt_worker import start_worker_thread
 
@@ -181,6 +182,12 @@ class MainWindow(QMainWindow):
 
         self._linha_por_job: dict[str, int] = {}
         self._pipeline_rt = None
+        self._rt_tasks = Tasks(self)
+        self._close_after_rt = False
+        self._rt_timer = QTimer(self)
+        self._rt_timer.timeout.connect(self._rt_levels)
+        self._rt_state = "idle"
+        self._rt_conn = None
         self._last_rt_session_id: str | None = None
 
         self._construir_ui()
@@ -359,9 +366,8 @@ class MainWindow(QMainWindow):
         layout.setSpacing(8)
 
         aviso = QLabel(
-            "🔴  <b>Modo Tempo Real (hibrido)</b> — providers plugaveis Local/Cloud. "
-            "O perfil <b>Balanced</b> usa <b>turbo</b> local (RTX recomendada). "
-            "<b>Ultra Realtime</b> exige opt-in cloud (Deepgram) e chave configurada."
+            "O áudio do sistema inclui outros aplicativos e notificações. "
+            "Use fones e obtenha a autorização dos participantes antes de capturar."
         )
         aviso.setWordWrap(True)
         aviso.setObjectName("warningLabel")
@@ -409,6 +415,7 @@ class MainWindow(QMainWindow):
         self.rt_fonte = QComboBox()
         self.rt_fonte.addItem("🎤  Microfone", "mic")
         self.rt_fonte.addItem("🔊  Áudio do Sistema (loopback)", "loopback")
+        self.rt_fonte.addItem("Microfone + sistema · duas faixas locais", "mix")
         self.rt_fonte.setToolTip(
             "Microfone  → captura sua voz.\n"
             "Loopback   → captura o áudio que toca no PC (requer pacote soundcard)."
@@ -432,6 +439,21 @@ class MainWindow(QMainWindow):
         )
         lbl_lb.setWordWrap(True)
         form.addRow(lbl_lb)
+        self.rt_record = QCheckBox("Salvar áudio desta sessão na biblioteca local")
+        self.rt_record.setToolTip("Sem esta opção, apenas o texto fica no histórico.")
+        form.addRow(self.rt_record)
+        row = QHBoxLayout()
+        self.rt_probe = QPushButton("Testar níveis por 3 s")
+        self.rt_probe.clicked.connect(self._rt_probe)
+        self.rt_feedback = QLabel("Teste local sem salvar ou transmitir áudio.")
+        self.rt_feedback.setTextFormat(Qt.TextFormat.PlainText)
+        self.rt_feedback.setWordWrap(True)
+        row.addWidget(self.rt_probe)
+        row.addWidget(self.rt_feedback, 1)
+        form.addRow(row)
+        self._ao_perfil_mudou()
+        self.rt_fonte.currentIndexChanged.connect(self._rt_source)
+        self._rt_source()
         layout.addWidget(caixa_cfg)
 
         btns = QHBoxLayout()
@@ -501,6 +523,12 @@ class MainWindow(QMainWindow):
         try:
             cfg = get_profile(codigo)
             self.rt_descricao_perfil.setText(cfg.description)
+            if cfg.allow_cloud:
+                self.rt_record.setChecked(False)
+                if self.rt_fonte.currentData() == "mix":
+                    self.rt_fonte.setCurrentIndex(0)
+            self.rt_fonte.model().item(2).setEnabled(not cfg.allow_cloud)
+            self.rt_record.setEnabled(not cfg.allow_cloud and self._rt_state == "idle")
         except Exception:  # noqa: BLE001
             log.warning("profile_update_failed")
 
@@ -1122,6 +1150,8 @@ class MainWindow(QMainWindow):
             )
             return
 
+        if not self._pipeline_rt or ev.job_id != self._pipeline_rt.session_id:
+            return
         key = (ev.job_id, ev.index)
         prefix = "…" if ev.is_partial else "✓"
         provider = f" <{ev.provider}>" if ev.provider else ""
@@ -1179,6 +1209,61 @@ class MainWindow(QMainWindow):
     # Tempo Real
     # ════════════════════════════════════════════════════════════════════════
 
+    def _rt_source(self):
+        self.rt_dispositivo.setEnabled(
+            self.rt_fonte.currentData() != "loopback" and self._rt_state == "idle"
+        )
+        self.rt_feedback.setText("Teste local sem salvar ou transmitir áudio.")
+
+    def _rt_controls(self, state):
+        self._rt_state = state
+        idle = state == "idle"
+        for widget in (self.rt_btn_iniciar, self.rt_fonte, self.rt_perfil, self.rt_probe):
+            widget.setEnabled(idle)
+        self.rt_btn_parar.setEnabled(state == "running")
+        self.rt_btn_exportar.setEnabled(idle and bool(self._last_rt_session_id))
+        self.rt_dispositivo.setEnabled(idle and self.rt_fonte.currentData() != "loopback")
+        self.rt_record.setEnabled(False)
+        if idle:
+            self._ao_perfil_mudou()
+            if self._close_after_rt:
+                QTimer.singleShot(0, self.close)
+
+    def _rt_probe(self):
+        from app.realtime.capture import probe_levels
+
+        source = self.rt_fonte.currentData()
+        device = self.rt_dispositivo.currentData()
+        self._rt_controls("probe")
+        self.rt_feedback.setText("Medindo níveis por 3 segundos…")
+
+        def done(levels):
+            self.rt_feedback.setText("Picos · " + self._rt_level_text(levels))
+            self._rt_controls("idle")
+
+        self._rt_tasks.submit(lambda: probe_levels(source, device), done, self._rt_error)
+
+    @staticmethod
+    def _rt_level_text(levels):
+        labels = {"mic": "Microfone", "loopback": "Sistema"}
+        return "    ".join(f"{labels[k]} {min(100, round(100 * v))}%" for k, v in levels.items())
+
+    def _rt_levels(self):
+        rt = self._pipeline_rt
+        if not rt or not rt.router:
+            return
+        if rt.router.disk_error:
+            self.rt_feedback.setText(
+                "Falha de gravação. Verifique o disco. O reconhecimento continua."
+            )
+        else:
+            state = (
+                "Captura parcial"
+                if rt.incomplete
+                else ("Gravando" if rt.record else "Transcrevendo")
+            )
+            self.rt_feedback.setText(state + " · " + self._rt_level_text(rt.router.levels))
+
     def _ao_rt_iniciar(self) -> None:
         from app.database.connection import get_connection
         from app.database.realtime_repo import RealtimeRepository
@@ -1186,8 +1271,10 @@ class MainWindow(QMainWindow):
         from app.realtime.realtime_pipeline import RealtimePipeline
         from app.settings.profiles import Profile, get_profile
 
+        if self._rt_state != "idle":
+            return
         fonte = self.rt_fonte.currentData() or "mic"
-        disp = self.rt_dispositivo.currentData() if fonte == "mic" else None
+        disp = self.rt_dispositivo.currentData() if fonte != "loopback" else None
         profile_code = self.rt_perfil.currentData() or self.settings.default_profile
         try:
             cfg = get_profile(profile_code)
@@ -1206,9 +1293,26 @@ class MainWindow(QMainWindow):
                 )
                 if resp != QMessageBox.StandardButton.Yes:
                     return
+            record = self.rt_record.isChecked()
+            if record:
+                yes = QMessageBox.StandardButton.Yes
+                cancel = QMessageBox.StandardButton.Cancel
+                if (
+                    QMessageBox.question(
+                        self,
+                        "Confirmar gravação",
+                        f"Salvar o áudio na biblioteca local? Fonte selecionada · {self.rt_fonte.currentText()}. "
+                        "A saída do sistema pode incluir outros aplicativos. Confirme que todos autorizaram a gravação.",
+                        yes | cancel,
+                        cancel,
+                    )
+                    != yes
+                ):
+                    return
             self.painel_rt.clear()
             self._rt_blocos = {}
-            repo = RealtimeRepository(get_connection())
+            self._rt_conn = get_connection()
+            repo = RealtimeRepository(self._rt_conn)
             params = self._construir_params()
             pipeline = RealtimePipeline(
                 params=params,
@@ -1217,28 +1321,56 @@ class MainWindow(QMainWindow):
                 device=disp,
                 profile=Profile(profile_code),
                 repository=repo,
+                record=record,
             )
-            pipeline.start()
             self._pipeline_rt = pipeline
-            self.rt_btn_iniciar.setEnabled(False)
-            self.rt_btn_parar.setEnabled(True)
-            self._log(f"🔴  Tempo real iniciado (perfil: {cfg.label}, fonte: {fonte})")
-        except ProviderError as e:
-            QMessageBox.critical(self, "Provider indisponível", str(e))
-        except Exception as e:  # noqa: BLE001
-            QMessageBox.critical(self, "Erro ao Iniciar Captura", str(e))
+            self._last_rt_session_id = None
+            self.rt_record.setChecked(False)
+            self._rt_controls("starting")
+            self.rt_feedback.setText("Preparando captura…")
+            self._rt_tasks.submit(pipeline.start, self._rt_started, self._rt_error)
+        except Exception as exc:
+            self._rt_error(exc)
+
+    def _rt_started(self, _):
+        self._rt_controls("running")
+        self._rt_timer.start(150)
+        self._rt_levels()
+        self._log("Tempo real iniciado.")
+        if self._close_after_rt:
+            self._ao_rt_parar()
 
     def _ao_rt_parar(self) -> None:
-        if self._pipeline_rt is not None:
-            self._last_rt_session_id = self._pipeline_rt.session_id
-            self._pipeline_rt.stop()
-            self._pipeline_rt = None
-        self.rt_btn_iniciar.setEnabled(True)
-        self.rt_btn_parar.setEnabled(False)
-        if self._last_rt_session_id:
-            self.rt_btn_exportar.setEnabled(True)
+        if self._rt_state != "running":
+            return
+        self._rt_timer.stop()
+        self._rt_controls("stopping")
+        self.rt_feedback.setText("Finalizando… Aguardando as últimas falas.")
+        self._rt_tasks.submit(self._pipeline_rt.stop, self._rt_finished, self._rt_error)
+
+    def _rt_reset(self):
+        self._rt_timer.stop()
+        if self._rt_conn is not None:
+            self._rt_conn.close()
+            self._rt_conn = None
+        self._pipeline_rt = None
         self._session_history.refresh()
-        self._log("⏹  Tempo real parado")
+        self._rt_controls("idle")
+
+    def _rt_error(self, exc):
+        self.rt_feedback.setText("Falha na captura. Confira as fontes e a pasta da biblioteca.")
+        QMessageBox.critical(self, "Captura de áudio", str(exc))
+        self._rt_reset()
+
+    def _rt_finished(self, status):
+        self._last_rt_session_id = self._pipeline_rt.session_id
+        message = "Sessão finalizada."
+        if status != "finished":
+            message = "Sessão parcial. Confira o áudio e a transcrição antes de exportar."
+            QMessageBox.warning(self, "Captura parcial", message)
+        self.rt_feedback.setText(message)
+        self._log(message)
+        self._rt_reset()
 
     @Slot()
     def _ao_rt_exportar(self) -> None:
@@ -1326,12 +1458,12 @@ class MainWindow(QMainWindow):
 
         if not getattr(self, "_closing", False):
             self._log("Encerrando TranscreveAI…")
-        if self._pipeline_rt is not None:
-            try:
-                self._pipeline_rt.stop()
-                self._pipeline_rt = None
-            except Exception:  # noqa: BLE001
-                log.warning("capture_shutdown_failed")
+        if self._rt_state != "idle":
+            event.ignore()
+            self._close_after_rt = True
+            self._closing = True
+            self._ao_rt_parar()
+            return
         # Cancela todos os jobs — sinaliza a pipeline para parar rápido
         for job in self.queue.all():
             self.queue.cancel(job.id)
@@ -1342,8 +1474,6 @@ class MainWindow(QMainWindow):
         self._probe_thread.quit()
         if self.thread.isRunning() or self._probe_thread.isRunning():
             # Aguarda a chamada nativa em andamento sem encerrar a thread à força.
-            from PySide6.QtCore import QTimer
-
             self.setEnabled(False)
             self.statusBar().showMessage("Aguardando o encerramento das tarefas…")
             event.ignore()

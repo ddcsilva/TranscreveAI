@@ -61,7 +61,10 @@ class LocalRealtimeProvider(RealtimeProvider):
         self._buffer = np.zeros(0, dtype=np.float32)
         self._buffer_offset = 0.0  # tempo (s) onde o buffer atual comeca
         self._chunk_index = 0
-        self._queue: queue.Queue[tuple[int, float, np.ndarray] | None] = queue.Queue()
+        self._queue: queue.Queue[tuple[int, float, np.ndarray] | None] = queue.Queue(
+            maxsize=max(2, int(30 * SAMPLE_RATE / (self.chunk_samples - self.overlap_samples)))
+        )
+        self.partial = False
         self._worker: threading.Thread | None = None
         self._lock = threading.Lock()
 
@@ -84,7 +87,11 @@ class LocalRealtimeProvider(RealtimeProvider):
                 self._buffer_offset += advance / SAMPLE_RATE
                 idx = self._chunk_index
                 self._chunk_index += 1
-                self._queue.put((idx, start_t, chunk.copy()))
+                try:
+                    self._queue.put_nowait((idx, start_t, chunk.copy()))
+                except queue.Full:
+                    self.partial = True
+                    log.warning("local_provider_queue_full", index=idx)
 
     def stop(self) -> None:
         with self._lock:
@@ -94,7 +101,7 @@ class LocalRealtimeProvider(RealtimeProvider):
                 self._queue.put((self._chunk_index, self._buffer_offset, self._buffer))
             self._queue.put(None)
         if self._worker is not None:
-            self._worker.join(timeout=5)
+            self._worker.join()
             self._worker = None
         with self._lock:
             self._buffer = np.zeros(0, dtype=np.float32)
@@ -108,23 +115,26 @@ class LocalRealtimeProvider(RealtimeProvider):
                 return
             idx, start_t, audio = item
             try:
-                segments, _info = self._engine.transcribe(audio)
+                self._process(idx, start_t, audio)
             except Exception as e:  # noqa: BLE001
+                self.partial = True
                 log.warning("local_transcribe_error", error=str(e))
-                continue
-            text = " ".join(s.text.strip() for s in segments if s.text.strip())
-            if not text:
-                continue
-            duration = len(audio) / SAMPLE_RATE
-            self.on_event(
-                TranscriptEvent(
-                    session_id=self.session_id,
-                    provider=self.name,
-                    index=idx,
-                    start=start_t,
-                    end=start_t + duration,
-                    text=text,
-                    is_partial=False,
-                    is_final=True,
-                )
+
+    def _process(self, idx, start_t, audio):
+        segments, _info = self._engine.transcribe(audio)
+        text = " ".join(s.text.strip() for s in segments if s.text.strip())
+        if not text:
+            return
+        duration = len(audio) / SAMPLE_RATE
+        self.on_event(
+            TranscriptEvent(
+                session_id=self.session_id,
+                provider=self.name,
+                index=idx,
+                start=start_t,
+                end=start_t + duration,
+                text=text,
+                is_partial=False,
+                is_final=True,
             )
+        )

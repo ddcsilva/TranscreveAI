@@ -116,3 +116,37 @@ def test_player_seek_mute_and_unavailable_output(meeting, monkeypatch):
     assert player.error
     with closing(SessionService()) as svc:
         assert svc.build_result("realtime", "demo").segments[1].text == "quinta"
+
+
+def test_async_stop_on_close_is_responsive(meeting, monkeypatch, tmp_path):
+    from threading import Event
+
+    from app.realtime.realtime_pipeline import RealtimePipeline
+    from app.ui.main_window import MainWindow
+
+    monkeypatch.chdir(tmp_path)
+    gate = Event()
+
+    def finish(_):
+        gate.wait(5)
+        return "finished"
+
+    monkeypatch.setattr(RealtimePipeline, "start", lambda _: None)
+    monkeypatch.setattr(RealtimePipeline, "stop", finish)
+    window = MainWindow()
+    window.show()
+    try:
+        window.rt_fonte.setCurrentIndex(2)
+        assert not window.rt_record.isChecked()
+        window.rt_btn_iniciar.click()
+        wait_for(window.rt_btn_parar.isEnabled)
+        window._ao_segmento(SegmentEvent("rt-old", 0, 0, 1, "evento antigo", is_final=True))
+        assert not window.painel_rt.toPlainText()
+        window.close()
+        assert "Finalizando" in window.rt_feedback.text()
+        assert window.isVisible() and not window.rt_btn_exportar.isEnabled()
+    finally:
+        gate.set()
+        window.close()
+        wait_for(lambda: not window.isVisible())
+    assert not window.thread.isRunning()

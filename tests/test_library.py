@@ -88,3 +88,49 @@ def test_retention_opt_in_protection_and_replacement(library):
     assert cleanup(library, later) == 1
     assert files["mic"].read_bytes() == b"outro arquivo"
     assert not files["loopback"].exists()
+
+
+def test_recovery_after_abrupt_exit_respects_live_capture(library, tmp_db_path):
+    import subprocess
+    import sys
+
+    from app.database.library import recover_interrupted, session_lock
+
+    script = """
+import os,sys,numpy as np
+from pathlib import Path
+from app.database.connection import get_connection
+from app.database.library import Recorder,session_lock
+conn=get_connection(Path(sys.argv[1]))
+lock=session_lock(conn,'abrupt')
+assert lock
+conn.execute("INSERT INTO realtime_sessions(id,profile,provider) VALUES('abrupt','balanced','local')")
+r=Recorder(conn,'abrupt',('mic','loopback'))
+for i in range(40):
+    r.write({'mic':np.ones(1600),'loopback':np.zeros(1600)})
+os._exit(0)
+"""
+    subprocess.run([sys.executable, "-c", script, str(tmp_db_path)], check=True, timeout=15)
+    lock = session_lock(library, "active")
+    assert lock is not None
+    try:
+        library.execute(
+            "INSERT INTO realtime_sessions(id,profile,provider) VALUES('active','balanced','local')"
+        )
+        recover_interrupted(library)
+        assert (
+            library.execute("SELECT status FROM realtime_sessions WHERE id='active'").fetchone()[0]
+            == "running"
+        )
+        assert (
+            library.execute("SELECT status FROM realtime_sessions WHERE id='abrupt'").fetchone()[0]
+            == "partial"
+        )
+        recovered = media_paths(library, "abrupt")
+        assert len(recovered) == 2
+        for file in recovered.values():
+            with wave.open(str(file)) as audio:
+                assert audio.getnframes() == 64000
+        assert all(r["protected"] for r in tracks(library, "abrupt"))
+    finally:
+        lock.unlock()
