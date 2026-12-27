@@ -88,6 +88,8 @@ SELECT
     s.provider,
     s.language,
     CASE
+        WHEN EXISTS (SELECT 1 FROM recording_tracks t WHERE t.session_id=s.id AND t.frames>0)
+        THEN (SELECT max(t.frames) FROM recording_tracks t WHERE t.session_id=s.id)/16000.0
         WHEN s.finished_at IS NOT NULL AND s.started_at IS NOT NULL
         THEN (julianday(s.finished_at) - julianday(s.started_at)) * 86400.0
         ELSE NULL
@@ -191,6 +193,9 @@ class SessionService:
                     (end + timedelta(days=days)).astimezone().strftime("%d/%m/%Y %H:%M")
                 )
         return detail
+
+    def pending_removals(self):
+        return self._conn.execute("SELECT count(*) FROM pending_deletions").fetchone()[0]
 
     def versions(self, kind, sid):
         rows = self._conn.execute(
@@ -324,6 +329,8 @@ class SessionService:
         return self._conn.execute(sql, params).fetchall()
 
     def _get_row(self, source_type: str, source_id: str) -> SessionRow:
+        if source_type not in ("batch", "realtime"):
+            raise ValueError("Tipo de sessão inválido.")
         if source_type == "batch":
             sql = _SELECT_BATCH + "WHERE j.id = ?"
         else:

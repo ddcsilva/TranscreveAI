@@ -129,6 +129,7 @@ class _SessionWorker(QObject):
     detail_loaded = Signal(object)  # SessionDetail
     reexport_done = Signal(str)  # caminho final exportado
     delete_done = Signal(str, str)  # (source_type, source_id)
+    pending = Signal(int)
     error = Signal(str)
 
     def __init__(self) -> None:
@@ -177,6 +178,9 @@ class _SessionWorker(QObject):
             self._svc().delete_session(source_type, source_id)
             log.info("session_worker.delete.done", source_id=source_id)
             self.delete_done.emit(source_type, source_id)
+            pending = self._svc().pending_removals()
+            if pending:
+                self.pending.emit(pending)
         except Exception as exc:  # noqa: BLE001
             log.exception("session_worker.delete.error")
             self.error.emit(str(exc))
@@ -253,6 +257,7 @@ class SessionHistoryWidget(QWidget):
         self._worker.reexport_done.connect(self._ao_reexport_feito)
         self._worker.delete_done.connect(self._ao_exclusao_feita)
         self._worker.error.connect(self._ao_erro)
+        self._worker.pending.connect(self._show_pending)
 
         self._thread.start()
 
@@ -530,6 +535,14 @@ class SessionHistoryWidget(QWidget):
         self._protect.setEnabled(False)
         self._remove_audio.setEnabled(False)
         self._tasks.submit(change, done, failed)
+
+    @Slot(int)
+    def _show_pending(self, pending):
+        QMessageBox.information(
+            self,
+            "Exclusão pendente",
+            f"O histórico foi atualizado. A biblioteca ainda tem {pending} faixa(s) para excluir. Verifique a pasta e use Verificar pendências em Configurações.",
+        )
 
     @Slot(str)
     def _ao_erro(self, msg: str) -> None:

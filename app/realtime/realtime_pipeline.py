@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from app.core.config import get_settings
 from app.core.events import SegmentEvent
@@ -177,6 +178,7 @@ class RealtimePipeline:
             except Exception:
                 self.partial = True
                 log.warning("capture_stop_error")
+        captured_until = datetime.now(UTC).isoformat()
         if self.router:
             self.router.stop()
         try:
@@ -197,7 +199,9 @@ class RealtimePipeline:
             status = "partial"
         try:
             if self._persisted:
-                self._repository.finish_session(self.session_id, status=status)
+                self._repository.finish_session(
+                    self.session_id, status=status, finished_at=captured_until
+                )
         finally:
             if self._lock:
                 self._lock.unlock()

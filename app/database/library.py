@@ -72,6 +72,8 @@ def _directory(row):
     if (
         folder.resolve(strict=True) != folder
         or (folder / ".owner").is_symlink()
+        or not (folder / ".owner").is_file()
+        or (folder / ".owner").stat().st_size != 32
         or (folder / ".owner").read_text() != token
     ):
         raise ValueError("Pasta de gravação indisponível ou substituída.")
@@ -297,8 +299,9 @@ class Recorder:
                     if identity.split(":")[:2] != old.split(":")[:2]:
                         raise ValueError("Arquivo substituído")
                 except (OSError, ValueError):
-                    identity = old
+                    # Uma unidade removida pode voltar. Conservar a identidade inicial.
                     partial = True
+                    continue
                 self.conn.execute(
                     "UPDATE recording_tracks SET frames=?,identity=?,state=? WHERE session_id=? AND source=?",
                     (self.frames, identity, "partial" if partial else "ready", self.sid, source),

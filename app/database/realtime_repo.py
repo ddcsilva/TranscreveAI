@@ -37,12 +37,14 @@ class RealtimeRepository:
             (session_id, profile, provider, model, language, source, self._now()),
         )
 
-    def finish_session(self, session_id: str, status: str = "finished") -> None:
+    def finish_session(
+        self, session_id: str, status: str = "finished", *, finished_at: str | None = None
+    ) -> None:
         self._conn.execute(
             """UPDATE realtime_sessions
                SET finished_at = ?, status = ?
                WHERE id = ?""",
-            (self._now(), status, session_id),
+            (finished_at or self._now(), status, session_id),
         )
 
     def append_event(self, session_id: str, ev: SegmentEvent) -> None:

@@ -88,6 +88,10 @@ class MicrophoneCapture:
             mono = indata[:, 0] if indata.ndim > 1 else indata
             self._on_audio(np.array(mono, dtype=np.float32, copy=True))
 
+        def finished():
+            if self._running:
+                self.error = True
+
         self._stream = sd.InputStream(
             samplerate=self._sample_rate,
             blocksize=self._block_size,
@@ -95,14 +99,16 @@ class MicrophoneCapture:
             dtype="float32",
             device=self._device,
             callback=_cb,
+            finished_callback=finished,
         )
+        self._running = True
         try:
             self._stream.start()
         except Exception:
+            self._running = False
             self._stream.close()
             self._stream = None
             raise
-        self._running = True
         log.info("mic_started", device=self._device, sr=self._sample_rate)
 
     def stop(self) -> None:

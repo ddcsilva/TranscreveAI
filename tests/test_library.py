@@ -153,3 +153,24 @@ def test_retry_after_only_one_track_was_removed(library, monkeypatch):
         assert not paths["mic"].exists()
     assert retry_deletions(library) == 0
     assert not paths["loopback"].exists()
+
+
+def test_reconnect_after_disk_disappears_during_stop(library, tmp_path):
+    from app.database.library import recover_interrupted
+
+    repo = RealtimeRepository(library)
+    repo.start_session(
+        "x", profile="balanced", model="small", language="pt", provider="local", source="mic"
+    )
+    recorder = Recorder(library, "x", ("mic",))
+    recorder.write({"mic": np.zeros(1600)})
+    root = tmp_path / "disk"
+    offline = tmp_path / "removed"
+    root.rename(offline)
+    assert not recorder.close()
+    repo.finish_session("x", "partial")
+    assert not media_paths(library, "x")
+    offline.rename(root)
+    recover_interrupted(library)
+    assert media_paths(library, "x")["mic"].exists()
+    assert tracks(library, "x")[0]["frames"] == 1600
