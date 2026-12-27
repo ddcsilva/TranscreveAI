@@ -31,3 +31,23 @@ def test_ffmpeg_to_whisper_decoder(tmp_path):
     samples = decode_audio(str(target))
     assert samples.shape == (16000,)
     assert not samples.any()
+
+
+def test_loudnorm_preserves_non_silent_signal(tmp_path):
+    import wave
+
+    import numpy as np
+    from faster_whisper.audio import decode_audio
+
+    from app.ffmpeg.extract import extract_to_wav
+
+    source = tmp_path / "pulse.wav"
+    signal = np.sin(2 * np.pi * 370 * np.arange(16000) / 16000)
+    with wave.open(str(source), "wb") as audio:
+        audio.setparams((1, 2, 16000, 0, "NONE", ""))
+        audio.writeframes((signal * 2000).astype("<i2").tobytes())
+    result = extract_to_wav(source, tmp_path / "result.wav", normalize_loudness=True)
+    decoded = decode_audio(str(result))
+    assert decoded.shape == signal.shape
+    assert np.corrcoef(signal, decoded)[0, 1] > 0.99
+    assert 0.08 < np.max(abs(decoded)) < 1

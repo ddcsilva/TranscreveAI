@@ -43,8 +43,12 @@ def extract_to_wav(
 
     ffmpeg = _require("ffmpeg")
 
-    # Filtro de áudio: normalização opcional
-    audio_filter = ["-af", _LOUDNORM_FILTER] if normalize_loudness else []
+    # Em silêncio, o loudnorm de alguns builds do FFmpeg no Windows produz
+    # valores não finitos. Em PCM inteiro eles podem virar sinal máximo negativo.
+    audio_filter = []
+    if normalize_loudness:
+        finite = "aeval=exprs='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':channel_layout=same"
+        audio_filter = ["-af", f"{_LOUDNORM_FILTER},aresample={sample_rate}:osf=dbl,{finite}"]
 
     cmd = [
         ffmpeg,

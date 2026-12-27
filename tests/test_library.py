@@ -155,7 +155,7 @@ def test_retry_after_only_one_track_was_removed(library, monkeypatch):
     assert not paths["loopback"].exists()
 
 
-def test_reconnect_after_disk_disappears_during_stop(library, tmp_path):
+def test_reconnect_after_disk_disappears_during_stop(library, tmp_path, monkeypatch):
     from app.database.library import recover_interrupted
 
     repo = RealtimeRepository(library)
@@ -166,7 +166,15 @@ def test_reconnect_after_disk_disappears_during_stop(library, tmp_path):
     recorder.write({"mic": np.zeros(1600)})
     root = tmp_path / "disk"
     offline = tmp_path / "removed"
-    root.rename(offline)
+    # O Windows não permite renomear uma pasta enquanto o WAV está aberto.
+    # Desconectar logo depois do flush, antes da validação de identidade.
+    close_files = recorder._stack.close
+
+    def disconnect():
+        close_files()
+        root.rename(offline)
+
+    monkeypatch.setattr(recorder._stack, "close", disconnect)
     assert not recorder.close()
     repo.finish_session("x", "partial")
     assert not media_paths(library, "x")
