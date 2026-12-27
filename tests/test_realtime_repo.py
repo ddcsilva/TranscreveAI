@@ -68,6 +68,7 @@ def test_capture_failure_stops_provider_and_marks_failed(tmp_db_path, monkeypatc
 
 def test_audio_server_unavailable_keeps_file_mode(monkeypatch):
     import builtins
+
     from app.realtime.capture import list_loopback_devices, list_microphones
 
     class AudioServerError(Exception):
