@@ -166,3 +166,13 @@ def test_dual_capture_uses_short_reads_and_records_aligned_blocks(
                     value,
                     atol=0.0001,
                 )
+
+
+def test_acoustic_probe_detects_known_delay_and_rejects_silence():
+    from scripts.check_dual_audio import find_markers, make_probe
+
+    signal, pulse = make_probe()
+    delayed = np.pad(signal, (416, 0))
+    assert np.array_equal(find_markers(delayed, pulse) - find_markers(signal, pulse), [416] * 4)
+    with pytest.raises(ValueError, match="insuficiente"):
+        find_markers(np.zeros_like(signal), pulse)
