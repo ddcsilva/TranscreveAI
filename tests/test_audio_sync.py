@@ -107,3 +107,62 @@ def test_mix_and_record_are_local_only():
         with pytest.raises(ValueError, match="local"):
             rt.start()
         provider.start.assert_not_called()
+
+
+def test_dual_capture_uses_short_reads_and_records_aligned_blocks(
+    tmp_db_path, tmp_path, monkeypatch
+):
+    """O driver pode entregar os blocos grandes em rajadas no PipeWire."""
+    import wave
+
+    from app.database.library import media_paths
+    from app.realtime import sync
+    from app.realtime.capture import BLOCK_SIZE, SAMPLE_RATE
+
+    frames = []
+    provider = SimpleNamespace(
+        name="local", start=lambda: None, stop=lambda: None, feed_audio=frames.append
+    )
+    with closing(get_connection(tmp_db_path)) as conn:
+        Preferences(str(tmp_path / "tracks")).save(conn)
+        rt = RealtimePipeline(
+            TranscriptionParams(),
+            lambda _: None,
+            source="mix",
+            record=True,
+            provider=provider,
+            repository=RealtimeRepository(conn),
+        )
+        inputs = []
+
+        def collect(capture):
+            inputs.append(capture)
+
+        for kind in (LoopbackCapture, MicrophoneCapture):
+            monkeypatch.setattr(kind, "start", collect)
+        clock = 0
+        monkeypatch.setattr(sync, "monotonic", lambda: clock)
+        rt.start()
+        try:
+            mic, system = inputs
+            size = mic._block_size
+            assert size == system._block_size == SAMPLE_RATE // 50
+            for i in range(50):
+                clock = (i + 1) * size / SAMPLE_RATE
+                mic._on_audio(np.full(size, 0.25, np.float32))
+                system._on_audio(np.full(size, 0.75, np.float32))
+        finally:
+            status = rt.stop()
+        assert status == "finished"
+        assert len(frames) == 10 and all(
+            len(b) == BLOCK_SIZE and np.allclose(b, 0.5) for b in frames
+        )
+        paths = media_paths(conn, rt.session_id)
+        for key, value in (("mic", 0.25), ("loopback", 0.75)):
+            with wave.open(str(paths[key])) as wav:
+                assert wav.getnframes() == SAMPLE_RATE
+                assert np.allclose(
+                    np.frombuffer(wav.readframes(SAMPLE_RATE), dtype="<i2") / 32767,
+                    value,
+                    atol=0.0001,
+                )

@@ -24,7 +24,7 @@ from app.realtime.sync import AudioRouter
 from app.settings.profiles import Profile
 from app.transcription.schemas import TranscriptionParams
 
-from .capture import LoopbackCapture, MicrophoneCapture
+from .capture import INPUT_FRAMES, SAMPLE_RATE, LoopbackCapture, MicrophoneCapture
 
 log = get_logger(__name__)
 
@@ -64,7 +64,7 @@ class RealtimePipeline:
         self._recorder = None
         self._persisted = False
         self._lock = None
-        self._capacity = int(max_buffer_seconds * 10)
+        self._capacity = int(max_buffer_seconds * SAMPLE_RATE / INPUT_FRAMES)
         self._stabilizer = TranscriptStabilizer(
             job_id=self.session_id, on_segment=self._emit_segment
         )
@@ -144,7 +144,7 @@ class RealtimePipeline:
                 if self.record:
                     self._recorder = Recorder(self._repository.connection, self.session_id, sources)
             self.router = AudioRouter(
-                sources, self._provider.feed_audio, self._recorder, self._capacity
+                sources, self._provider.feed_audio, self._recorder, self._capacity * len(sources)
             )
             self.router.start()
             for name in sources:

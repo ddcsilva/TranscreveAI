@@ -13,7 +13,10 @@ from app.core.logging import get_logger
 log = get_logger(__name__)
 
 SAMPLE_RATE = 16000
-BLOCK_SIZE = 1600  # 100ms
+BLOCK_SIZE = SAMPLE_RATE // 10  # Bloco de 100 ms enviado ao gravador e ao ASR.
+# Com buffers de 100 ms, o PortAudio pode entregar várias leituras em rajada.
+# Ler em 20 ms limita esse atraso antes do alinhamento pelo relógio comum.
+INPUT_FRAMES = SAMPLE_RATE // 50
 
 AudioCallback = Callable[[np.ndarray], None]
 
@@ -68,7 +71,7 @@ class MicrophoneCapture:
         on_audio: AudioCallback,
         device: int | None = None,
         sample_rate: int = SAMPLE_RATE,
-        block_size: int = BLOCK_SIZE,
+        block_size: int = INPUT_FRAMES,
     ) -> None:
         self.error = False
         self._on_audio = on_audio
@@ -129,7 +132,7 @@ class LoopbackCapture:
         self,
         on_audio: AudioCallback,
         sample_rate: int = SAMPLE_RATE,
-        block_size: int = BLOCK_SIZE,
+        block_size: int = INPUT_FRAMES,
     ) -> None:
         self.error = False
         self._on_audio = on_audio
