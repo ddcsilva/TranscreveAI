@@ -727,6 +727,10 @@ class MainWindow(QMainWindow):
         )
         form_llm.addRow(self.cfg_auto_insights)
         layout.addWidget(caixa_llm)
+        from app.ui.widgets.library_settings import LibrarySettings
+
+        self.library_settings = LibrarySettings()
+        layout.addWidget(self.library_settings)
 
         layout.addStretch(1)
         scroll.setWidget(inner)

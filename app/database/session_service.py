@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.core.logging import get_logger
 from app.database.connection import get_connection
+from app.database.library import enqueue_removal, retry_deletions
 from app.database.reviews import read_revision, save_revision
 from app.exports import export as _export
 from app.transcription.schemas import (
@@ -196,7 +197,15 @@ class SessionService:
             raise ValueError("Tipo de sessão inválido")
         with self._conn:
             self._conn.execute("BEGIN IMMEDIATE")
+            if source_type == "realtime":
+                if self._conn.execute(
+                    "SELECT 1 FROM realtime_sessions WHERE id=? AND status='running'", (source_id,)
+                ).fetchone():
+                    raise ValueError("Encerre a captura antes de excluir.")
+                enqueue_removal(self._conn, source_id)
             self._delete_session(source_type, source_id)
+        if source_type == "realtime":
+            retry_deletions(self._conn)
 
     def _delete_session(self, source_type: str, source_id: str) -> None:
         log.info(
