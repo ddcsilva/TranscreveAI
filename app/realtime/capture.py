@@ -30,7 +30,8 @@ def list_microphones() -> list[AudioDevice]:
         import sounddevice as sd  # type: ignore
 
         inputs = sd.query_devices()
-    except (ImportError, OSError, RuntimeError) as exc:
+    # PortAudioError pode ocorrer no próprio import, antes de sd existir.
+    except Exception as exc:
         log.warning("microphone_enumeration_failed", error=str(exc))
         return []
     devices = []
@@ -44,7 +45,10 @@ def list_loopback_devices() -> list[AudioDevice]:
     """Loopback requer ``soundcard`` (extra ``loopback``)."""
     try:
         import soundcard as sc  # type: ignore
-    except (ImportError, OSError, RuntimeError):
+    except ImportError:
+        return []
+    except Exception as exc:
+        log.warning("loopback_unavailable", error=str(exc))
         return []
     devices = []
     try:

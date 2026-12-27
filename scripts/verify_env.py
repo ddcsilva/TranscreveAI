@@ -16,7 +16,6 @@ def main() -> int:
         "pydantic_settings",
         "structlog",
         "numpy",
-        "sounddevice",
         "faster_whisper",
         "ctranslate2",
         "av",
@@ -28,6 +27,12 @@ def main() -> int:
         except (ImportError, RuntimeError, OSError) as exc:
             ok = False
             print(f"ERRO  {name} · {exc}")
+    try:
+        import sounddevice
+
+        print(f"OK    sounddevice {sounddevice.__version__}")
+    except Exception as exc:
+        print(f"AVISO Microfone indisponível · {exc}")
     for tool in ("ffmpeg", "ffprobe"):
         path = shutil.which(tool)
         ok = ok and bool(path)
