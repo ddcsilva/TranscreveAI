@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
-PRAGMA journal_mode = WAL;
 
 CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
@@ -240,4 +239,37 @@ CREATE TABLE IF NOT EXISTS ai_highlights (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_highlights_session
     ON ai_highlights(session_id);
+"""
+
+# As falas originais permanecem nas tabelas de reconhecimento (versão zero).
+SCHEMA_SQL += """
+CREATE TABLE IF NOT EXISTS review_versions (
+ source_type TEXT NOT NULL CHECK(source_type IN ('batch','realtime')),
+ source_id TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ changes TEXT NOT NULL,
+ PRIMARY KEY(source_type, source_id, revision)
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS review_fts USING fts5(
+ source_type UNINDEXED, source_id UNINDEXED, idx UNINDEXED, text
+);
+CREATE TABLE IF NOT EXISTS analysis_state (
+ source_type TEXT NOT NULL, source_id TEXT NOT NULL,
+ revision INTEGER, request_id TEXT,
+ PRIMARY KEY(source_type,source_id)
+);
+CREATE TABLE IF NOT EXISTS recording_tracks (
+ session_id TEXT NOT NULL REFERENCES realtime_sessions(id) ON DELETE CASCADE,
+ source TEXT NOT NULL CHECK(source IN ('mic','loopback')),
+ root TEXT NOT NULL, folder TEXT NOT NULL, token TEXT NOT NULL,
+ identity TEXT NOT NULL, frames INTEGER NOT NULL DEFAULT 0,
+ state TEXT NOT NULL DEFAULT 'writing', protected INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(session_id,source)
+);
+CREATE TABLE IF NOT EXISTS pending_deletions (
+ token TEXT NOT NULL, source TEXT NOT NULL, root TEXT NOT NULL,
+ folder TEXT NOT NULL, identity TEXT NOT NULL,
+ PRIMARY KEY(token,source)
+);
 """

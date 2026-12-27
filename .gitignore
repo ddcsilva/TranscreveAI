@@ -58,3 +58,9 @@ tmp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Histórico local, cópias de migração e biblioteca de áudio
+*.sqlite3.v*.bak
+*.flac
+*.pcm
+*.part

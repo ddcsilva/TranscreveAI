@@ -1,4 +1,4 @@
-"""Testes de schema v5: FTS5, triggers, session_summaries, tabelas AI."""
+"""Testes de schema v6: FTS5, triggers, session_summaries, tabelas AI."""
 
 from __future__ import annotations
 
@@ -11,14 +11,14 @@ from app.database.connection import get_connection
 from app.database.schema import SCHEMA_VERSION
 
 
-def test_schema_version_is_5() -> None:
-    assert SCHEMA_VERSION == 5
+def test_schema_version_is_6() -> None:
+    assert SCHEMA_VERSION == 6
 
 
-def test_schema_creates_version_5(tmp_db_path: Path) -> None:
+def test_schema_creates_version_6(tmp_db_path: Path) -> None:
     conn = get_connection(tmp_db_path)
     row = conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()
-    assert row["value"] == "5"
+    assert row["value"] == "6"
     conn.close()
 
 
@@ -146,13 +146,46 @@ def test_migration_v2_to_v3_backfills_fts(tmp_db_path: Path, sample_result) -> N
     raw.execute("DELETE FROM segments_fts")
     raw.close()
 
-    # Abre com get_connection — deve migrar para v4 e popular FTS
+    # Abre com get_connection — deve migrar para v6 e popular FTS
     conn = get_connection(tmp_db_path)
     version = conn.execute("SELECT value FROM schema_meta WHERE key='version'").fetchone()["value"]
-    assert version == "5"
+    assert version == "6"
 
     hits = conn.execute(
         "SELECT rowid FROM segments_fts WHERE segments_fts MATCH 'legado'"
     ).fetchall()
     assert len(hits) >= 1
     conn.close()
+
+
+def test_v5_backup_and_future_guard(tmp_db_path):
+    from contextlib import closing
+
+    with closing(get_connection(tmp_db_path)) as conn:
+        conn.execute("UPDATE schema_meta SET value='5'")
+        conn.execute("DROP TABLE review_versions")
+        conn.execute("INSERT INTO settings VALUES ('demo','a')")
+    with closing(get_connection(tmp_db_path)) as conn:
+        assert conn.execute("SELECT value FROM settings WHERE key='demo'").fetchone()[0] == "a"
+        conn.execute("UPDATE schema_meta SET value='999'")
+    with closing(sqlite3.connect(next(tmp_db_path.parent.glob("*.v5-*.bak")))) as old:
+        assert old.execute("SELECT value FROM schema_meta").fetchone()[0] == "5"
+    with pytest.raises(RuntimeError, match="mais recente"):
+        get_connection(tmp_db_path)
+
+
+def test_failed_migration_rolls_back(tmp_db_path, monkeypatch):
+    from contextlib import closing
+
+    from app.database import connection
+
+    with closing(get_connection(tmp_db_path)) as db:
+        db.execute("UPDATE schema_meta SET value='5'")
+    monkeypatch.setattr(
+        connection, "SCHEMA_SQL", "CREATE TABLE unfinished(id INTEGER); SELECT * FROM missing;"
+    )
+    with pytest.raises(sqlite3.Error):
+        get_connection(tmp_db_path)
+    with closing(sqlite3.connect(tmp_db_path)) as db:
+        assert db.execute("SELECT value FROM schema_meta").fetchone()[0] == "5"
+        assert not db.execute("SELECT name FROM sqlite_master WHERE name='unfinished'").fetchone()

@@ -338,3 +338,48 @@ async def test_insights_from_saved_transcript(populated_db, monkeypatch):
         llm.close.assert_awaited_once()
     finally:
         worker.stop()
+
+
+def test_review_restore_search_exports_and_limit(populated_db, tmp_path):
+    from contextlib import closing
+
+    key = ("batch", "job-svc-001")
+    with closing(SessionService(populated_db)) as svc:
+        for index, word in enumerate(("terça", "quinta", "sexta")):
+            assert svc.save_edits(*key, {0: (word, "Ana")}, index, 2) == index + 1
+        assert [i for i, _ in svc.versions(*key)] == [3, 2, 0]
+        with pytest.raises(ValueError, match="mudou"):
+            svc.save_edits(*key, {0: ("concorrente", None)}, 2)
+    with closing(SessionService(populated_db)) as svc:
+        assert svc.save_edits(*key, {}, 3, restore=2) == 4
+        assert svc.list_sessions(search="quinta") and not svc.list_sessions(search="sexta")
+        assert not svc.list_sessions(search="mundo")
+        for fmt in ("txt", "md", "srt", "vtt", "json"):
+            text = svc.reexport(*key, fmt, tmp_path / "out").read_text()
+            assert "quinta" in text and "Ana" in text and "sexta" not in text
+        assert not svc.build_result(*key).segments[0].words
+        svc.save_edits(*key, {}, 4, restore=0)
+        assert svc.build_result(*key).segments[0].words
+        svc.delete_session(*key)
+        assert not svc.list_sessions(search="mundo")
+        assert svc.versions(*key) == [(0, "Original")]
+
+
+def test_only_current_finals_are_searchable(populated_db):
+    from contextlib import closing
+
+    key = ("realtime", "rt-svc-001")
+    with closing(SessionService(populated_db)) as svc:
+        for final, word in [(0, "parcial"), (1, "primeira"), (1, "última")]:
+            svc._conn.execute(
+                "INSERT INTO realtime_events(session_id,seg_index,revision,start_sec,end_sec,text,is_final) VALUES (?,0,1,0,2,?,?)",
+                (key[1], word, final),
+            )
+        assert not svc.list_sessions(search="parcial")
+        assert not svc.list_sessions(search="primeira")
+        assert svc.list_sessions(search="última")
+        assert len(svc.get_session_detail(*key).segments) == 1
+        svc.save_edits(*key, {0: ("revisada", "Alex")}, 0)
+        assert svc.build_result(*key).speakers == ["Alex"]
+        assert not svc.list_sessions(search="última")
+        assert svc.list_sessions(search="revisada")

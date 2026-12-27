@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from app.core.logging import get_logger
 from app.database.connection import get_connection
+from app.database.reviews import read_revision, save_revision
 from app.exports import export as _export
 from app.transcription.schemas import (
     MediaInfo,
@@ -47,6 +48,7 @@ class SegmentSummary(BaseModel):
 class SessionDetail(BaseModel):
     row: SessionRow
     segments: list[SegmentSummary]
+    revision: int = 0
 
 
 # ── Helpers SQL ───────────────────────────────────────────────────────────────
@@ -91,19 +93,24 @@ SELECT
 FROM realtime_sessions s
 """
 
-_WHERE_BATCH_FTS = """\
+_WHERE_BATCH_FTS = """
 WHERE j.id IN (
-    SELECT DISTINCT seg.job_id
-    FROM segments seg
+    SELECT seg.job_id FROM segments seg
     WHERE seg.id IN (SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?)
+    AND NOT EXISTS(SELECT 1 FROM review_versions v WHERE v.source_type='batch' AND v.source_id=seg.job_id)
+    UNION SELECT source_id FROM review_fts WHERE source_type='batch' AND review_fts MATCH ?
 )
 """
 
-_WHERE_RT_FTS = """\
+_WHERE_RT_FTS = """
 WHERE s.id IN (
-    SELECT DISTINCT ev.session_id
-    FROM realtime_events ev
+    SELECT ev.session_id FROM realtime_events ev
     WHERE ev.id IN (SELECT rowid FROM realtime_events_fts WHERE realtime_events_fts MATCH ?)
+    AND ev.is_final=1 AND ev.id=(
+        SELECT e.id FROM realtime_events e WHERE e.session_id=ev.session_id AND e.seg_index=ev.seg_index
+        AND e.is_final=1 ORDER BY e.revision DESC,e.id DESC LIMIT 1)
+    AND NOT EXISTS(SELECT 1 FROM review_versions v WHERE v.source_type='realtime' AND v.source_id=ev.session_id)
+    UNION SELECT source_id FROM review_fts WHERE source_type='realtime' AND review_fts MATCH ?
 )
 """
 
@@ -145,7 +152,9 @@ class SessionService:
             log.exception("session_service.list_sessions.error")
             return []
 
-    def get_session_detail(self, source_type: str, source_id: str) -> SessionDetail:
+    def get_session_detail(
+        self, source_type: str, source_id: str, revision: int | None = None
+    ) -> SessionDetail:
         log.debug(
             "session_service.get_detail",
             source_type=source_type,
@@ -153,7 +162,33 @@ class SessionService:
         )
         row = self._get_row(source_type, source_id)
         segments = self._get_segments(source_type, source_id)
-        return SessionDetail(row=row, segments=segments)
+        version = read_revision(self._conn, source_type, source_id, revision)
+        for seg in segments:
+            if seg.idx in version.changes:
+                seg.text, seg.speaker = version.changes[seg.idx]
+        return SessionDetail(row=row, segments=segments, revision=version.number)
+
+    def versions(self, kind, sid):
+        rows = self._conn.execute(
+            "SELECT revision,created_at FROM review_versions WHERE source_type=? AND source_id=? ORDER BY revision DESC",
+            (kind, sid),
+        )
+        return [(r[0], r[1]) for r in rows] + [(0, "Original")]
+
+    def save_edits(self, kind, sid, edits, expected, limit=20, *, restore=None):
+        with self._conn:
+            self._conn.execute("BEGIN IMMEDIATE")
+            row = self._get_row(kind, sid)
+            if row.status not in ("completed", "finished", "partial", "failed"):
+                raise ValueError("Aguarde o fim da sessão antes de editar.")
+            base = self._get_segments(kind, sid)
+            if restore is None:
+                changes = read_revision(self._conn, kind, sid).changes
+                for idx, (text, speaker) in edits.items():
+                    changes[idx] = (text.strip(), speaker.strip() or None if speaker else None)
+            else:
+                changes = read_revision(self._conn, kind, sid, restore).changes
+            return save_revision(self._conn, kind, sid, base, changes, expected, limit)
 
     def delete_session(self, source_type: str, source_id: str) -> None:
         """Remove permanentemente uma sessão e todos os seus dados associados."""
@@ -192,6 +227,10 @@ class SessionService:
             self._conn.execute("DELETE FROM provider_runs WHERE session_id = ?", (source_id,))
             # CASCADE apaga realtime_events (triggers FTS5 disparam)
             self._conn.execute("DELETE FROM realtime_sessions WHERE id = ?", (source_id,))
+        for table in ("review_versions", "review_fts", "analysis_state"):
+            self._conn.execute(
+                f"DELETE FROM {table} WHERE source_type=? AND source_id=?", (source_type, source_id)
+            )
         for table in ("ai_summaries", "ai_topics", "ai_highlights"):
             self._conn.execute(
                 f"DELETE FROM {table} WHERE source_type = ? AND session_id = ?",
@@ -245,7 +284,7 @@ class SessionService:
                 + _WHERE_RT_FTS
                 + _ORDER_LIMIT
             )
-            params: tuple = (term, term, limit, offset)
+            params: tuple = (term, term, term, term, limit, offset)
         else:
             sql = _SELECT_BATCH + "UNION ALL\n" + _SELECT_REALTIME + _ORDER_LIMIT
             params = (limit, offset)
@@ -276,11 +315,11 @@ class SessionService:
                    FROM realtime_events e
                    WHERE e.session_id = ?
                      AND e.is_final = 1
-                     AND e.revision = (
-                         SELECT MAX(e2.revision) FROM realtime_events e2
+                     AND e.id = (
+                         SELECT e2.id FROM realtime_events e2
                          WHERE e2.session_id = e.session_id
                            AND e2.seg_index = e.seg_index
-                           AND e2.is_final = 1
+                           AND e2.is_final = 1 ORDER BY e2.revision DESC, e2.id DESC LIMIT 1
                      )
                    ORDER BY e.seg_index""",
                 (source_id,),
@@ -300,11 +339,24 @@ class SessionService:
         """Recompõe o mesmo resultado para a fila, a captura e o histórico."""
         row = self._get_row(source_type, source_id)
         if source_type == "batch":
-            return self._batch_result(row)
+            result = self._batch_result(row)
+            version = read_revision(self._conn, source_type, source_id)
+            for seg in result.segments:
+                if seg.index in version.changes:
+                    text, speaker = version.changes[seg.index]
+                    if text != seg.text:
+                        seg.words = []
+                    else:
+                        for word in seg.words:
+                            word.speaker = speaker
+                    seg.text, seg.speaker = text, speaker
+            if version.number:
+                result.speakers = sorted({s.speaker for s in result.segments if s.speaker})
+            return result
 
         segments = [
             Segment(index=s.idx, start=s.start_sec, end=s.end_sec, text=s.text, speaker=s.speaker)
-            for s in self._get_segments(source_type, source_id)
+            for s in self.get_session_detail(source_type, source_id).segments
         ]
         duration = row.duration_sec or max((s.end for s in segments), default=0.0)
         model = self._conn.execute(
