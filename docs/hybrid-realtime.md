@@ -1,6 +1,6 @@
 # Captura em tempo real
 
-Escolha o microfone ou o áudio do sistema na aba **Tempo Real**. O programa recebe amostras mono de 16 kHz. O perfil selecionado determina o modelo de captura, independentemente do modelo escolhido para transcrever arquivos.
+Escolha o microfone, o áudio do sistema ou as duas fontes juntas na aba **Tempo Real**. O programa recebe amostras mono de 16 kHz. O perfil selecionado determina o modelo de captura, independentemente do modelo escolhido para transcrever arquivos.
 
 | Perfil | Modelo | Janela local | Sobreposição | Destino |
 | --- | --- | --- | --- | --- |
@@ -18,8 +18,17 @@ No perfil **Ultra Realtime**, habilite a nuvem e configure a chave conforme o [g
 
 **Offline Safe** controla a captura. Para manter a análise de texto local, use Ollama no computador e mantenha `TRANSCREVEAI_ALLOW_CLOUD=false`.
 
+## Como as faixas ficam alinhadas
+
+As fontes fornecem blocos de 100 ms. O sincronizador usa um relógio monotônico e a contagem de amostras. Ajusta pequenos desvios por reamostragem, tolera até três blocos de atraso e preenche lacunas com silêncio. As filas são limitadas. Uma falha de gravação permite que o reconhecimento prossiga e sinaliza o resultado parcial.
+
+Após confirmação, a biblioteca recebe uma cópia por fonte antes de sobrepor janelas de reconhecimento. Cada WAV mono usa PCM de 16 bits a 16 kHz, cerca de 115 MB por hora. A gravação atualiza o cabeçalho a cada bloco para facilitar a recuperação. A interface consulta os níveis e aguarda a finalização em segundo plano.
+
+A mistura gera uma transcrição local. A faixa do sistema reúne todos os participantes remotos. Falas simultâneas ou com eco podem exigir revisão. O atraso físico depende dos dispositivos. O modo Deepgram usa uma fonte e não oferece a gravação em duas faixas.
+
 ## Módulos
 
 - [Perfis](../app/settings/profiles.py) e [seleção do provedor](../app/providers/manager.py)
+- [Sincronização](../app/realtime/sync.py), [biblioteca](../app/database/library.py) e [reprodução](../app/realtime/playback.py)
 - [Captura](../app/realtime/capture.py) e [ciclo da sessão](../app/realtime/realtime_pipeline.py)
 - [Estabilização](../app/realtime/stabilizer.py) e [persistência de eventos](../app/database/realtime_repo.py)

@@ -4,18 +4,20 @@
 [![Python 3.11 e 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776ab)](pyproject.toml)
 [![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-287a57)](LICENSE)
 
-Aplicativo desktop em português para transformar áudio e vídeo em texto pesquisável e legendas. O reconhecimento de fala roda na máquina com **faster-whisper**. Depois de baixar o modelo, você pode transcrever arquivos sem conexão e sem chave de API.
+Aplicativo desktop em português para transcrever arquivos e reuniões, revisar falas ouvindo o áudio e exportar texto e legendas. O reconhecimento de fala roda na máquina com **faster-whisper**. Depois de baixar o modelo, você pode transcrever arquivos sem conexão e sem chave de API.
 
 ![Transcrição de uma reunião de demonstração, com quatro trechos em português e horários de início e fim](docs/images/transcricao.png)
 
 ## O que você pode fazer
 
 - Arrastar gravações para a fila, acompanhar o progresso e cancelar tarefas.
-- Transcrever pelo microfone ou capturar a saída de áudio do sistema com o complemento de loopback.
+- Transcrever o microfone, a saída do sistema ou ambos. Nos perfis locais, você pode salvar as duas faixas sincronizadas e ouvi-las separadamente.
+- Corrigir texto e falantes, comparar versões automáticas e restaurar o original.
+- Proteger gravações e escolher entre exclusão manual e limpeza por prazo.
 - Ajustar o idioma, normalizar o volume e marcar o início e o fim de cada palavra.
 - Separar as falas de uma gravação com rótulos anônimos, mesmo quando o Whisper reúne várias vozes em um trecho.
 - Localizar falas no histórico com busca textual do SQLite e reexportar sem processar a mídia outra vez.
-- Gerar resumos, tópicos e destaques com Ollama local ou, mediante autorização, Google Gemini.
+- Gerar resumos, tópicos e destaques com Ollama local ou, mediante autorização, Google Gemini. Ao editar, você decide quando atualizar a análise.
 
 | Saída | Uso |
 | --- | --- |
@@ -74,11 +76,23 @@ python -m app.main
 
 ![Sessão salva com idioma, duração, modelo e trechos disponíveis para reexportação](docs/images/sessoes.png)
 
-As duas capturas mostram uma execução em Linux, com CPU, modelo `small` e fala sintetizada em português para esta demonstração.
+### Revisar uma reunião
+
+Abra **Revisar e ouvir**. Clique no horário para conferir uma fala. Dê um duplo clique no texto ou no nome do falante para corrigir o trecho. Quando aparecer **Salvo**, a busca e as novas exportações já usam a versão atual. O original continua na lista de versões.
+
+![Editor de uma reunião fictícia com busca, falantes corrigidos, reprodutor e histórico de versões](docs/images/revisao.png)
+
+As telas usam falas sintetizadas em português, em Linux. A primeira mostra uma transcrição com `small` em CPU. Nas demais, a reunião foi processada com `turbo` em CUDA, com nomes fictícios atribuídos na revisão.
+
+### Guardar o áudio de uma chamada
+
+Inicie com `uv run --locked --extra loopback transcreve-ai`. Em **Tempo Real**, escolha um perfil local e **Microfone + sistema**. Confira as fontes em **Testar níveis**. Para guardar o áudio, obtenha autorização dos participantes, marque **Salvar áudio desta sessão** e confirme ao iniciar. A gravação e a limpeza automática começam desativadas.
+
+A saída inclui outros aplicativos e notificações. As duas faixas ocupam cerca de 230 MB por hora. Veja [retenção, recuperação e exclusão](MANUAL.md#biblioteca-de-gravações).
 
 ## Privacidade e recursos opcionais
 
-A instalação básica funciona sem `.env`. O histórico e os registros ficam em `~/.transcreveai/` por padrão. **O banco local não é criptografado pelo aplicativo.** O JSON pode incluir o caminho do arquivo original. Revise o conteúdo antes de compartilhá-lo.
+A instalação básica funciona sem `.env`. O histórico e os registros ficam em `~/.transcreveai/` por padrão. **O aplicativo não criptografa o banco, as cópias de migração ou as gravações.** O JSON pode incluir o caminho do arquivo original. Revise o conteúdo antes de compartilhá-lo.
 
 | Recurso | Onde os dados são processados |
 | --- | --- |
@@ -100,7 +114,7 @@ As opções de nuvem ficam desativadas por padrão. Consulte [configuração e c
 
 A interface usa **PySide6**. Uma fila FIFO entrega arquivos a um worker em **QThread**. O FFmpeg converte a mídia em áudio mono de 16 kHz, o **CTranslate2** executa o modelo e o **SQLite FTS5** indexa os segmentos para busca. A geração de insights usa um loop separado de **asyncio**.
 
-[Manual de uso](MANUAL.md) · [Arquitetura e persistência](docs/architecture.md) · [Perfis de captura](docs/hybrid-realtime.md)
+[Notas da versão](CHANGELOG.md) · [Manual de uso](MANUAL.md) · [Arquitetura e persistência](docs/architecture.md) · [Perfis de captura](docs/hybrid-realtime.md)
 
 ## Desenvolvimento
 

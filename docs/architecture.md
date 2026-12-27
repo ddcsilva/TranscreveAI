@@ -12,13 +12,16 @@ A janela Qt reúne processamento de arquivos, captura, histórico e configuraç�
 
 ## Persistência e busca
 
-O [schema SQLite](../app/database/schema.py) usa WAL, chaves estrangeiras e FTS5. Gatilhos sincronizam os índices de texto. A versão 5 acrescenta `result_metadata` aos dados de arquivos, mantendo a leitura de sessões anteriores com os campos disponíveis.
+O [schema SQLite](../app/database/schema.py) usa WAL, chaves estrangeiras e FTS5. Gatilhos sincronizam os índices de texto. A versão 6 preserva os metadados da versão 5. A conexão cria e verifica um backup antes da migração, aplica as alterações em uma transação e recusa esquemas mais novos.
 
 | Dados | Tabelas |
 | --- | --- |
 | Arquivos e fila | `media_files`, `transcription_jobs`, `result_metadata` |
 | Falas | `segments`, `words`, `speakers` |
 | Captura | `realtime_sessions`, `realtime_events` |
+| Revisões | `review_versions`, `review_fts` |
+| Gravações e retenção | `recording_tracks`, `pending_deletions`, `settings` |
+| Controle de análises | `analysis_state` |
 | Insights | `ai_summaries`, `ai_topics`, `ai_highlights` |
 
 O [serviço de sessões](../app/database/session_service.py) consulta as duas origens com SQL parametrizado. Para a captura, reconstrói a versão final mais recente de cada segmento. A exclusão remove os registros derivados em uma transação. O texto permanece disponível nos arquivos que o usuário já exportou.
@@ -28,6 +31,12 @@ O [serviço de sessões](../app/database/session_service.py) consulta as duas or
 Um loop de asyncio separado da thread gráfica executa as requisições de modelo. O pipeline divide a transcrição em trechos, gera resumos parciais e os consolida em etapas. Depois extrai tópicos e destaques. O repositório grava o conjunto completo em uma transação, preservando o resultado anterior se a nova geração falhar.
 
 Ollama local é o padrão. O cliente Gemini requer chave e permissão de nuvem. O histórico recupera os insights já calculados sem fazer outra chamada ao modelo.
+
+## Revisões e arquivos
+
+O par de origem e identificador distingue arquivos e capturas. A versão zero é reconstruída dos dados originais. Cada versão posterior guarda as diferenças em relação à origem, sem copiar áudio ou palavras. A maior revisão humana identifica o texto atual. A mesma transação compara a versão esperada, atualiza o FTS e remove revisões antigas. Uma análise só substitui a anterior quando a sessão, a revisão e o pedido continuam válidos.
+
+A gravação e a transcrição usam [um relógio comum](hybrid-realtime.md). A remoção de áudio registra primeiro o pedido no banco. Depois da confirmação da transação, a biblioteca verifica o caminho, o marcador da reunião e os metadados do arquivo. Pedidos pendentes sobrevivem ao encerramento. A recuperação usa uma trava por sessão para evitar interromper outra instância ativa.
 
 ## Limites
 

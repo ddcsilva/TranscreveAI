@@ -76,3 +76,12 @@ Se você usava a versão anterior com pyannote.audio, sincronize o ambiente com 
 - Mantenha o `.env`, o banco e arquivos de mídia fora do controle de versão.
 - Para fazer backup, feche o aplicativo e copie o diretório de dados. Preserve uma cópia antes de atualizar versões antigas.
 - Os logs podem conter nomes e caminhos de arquivos. Revise-os antes de abrir uma issue.
+
+## Atualização e recuperação
+
+1. Feche o aplicativo. Copie o diretório de dados, incluindo eventuais arquivos WAL, e as pastas de gravação que estiverem em outros discos.
+2. Atualize a instalação e mantenha os extras desejados. Para gravar duas fontes, rode `uv run --locked --extra loopback transcreve-ai`. O sistema precisa oferecer o monitor da saída de áudio padrão.
+3. A primeira abertura de um histórico anterior cria uma cópia `transcreveai.sqlite3.vN-*.bak` ao lado do banco. Reserve espaço para essa cópia e para o áudio. Se a atualização falhar, preserve os arquivos e confira o espaço livre e as permissões.
+4. Para restaurar, feche o programa, preserve o diretório atual em separado e use uma pasta de dados vazia. Coloque nela uma cópia do backup com o nome `transcreveai.sqlite3`. Aponte `TRANSCREVEAI_DATA_DIR` para essa pasta. Não misture arquivos WAL de bancos diferentes nem abra o banco migrado com versões antigas.
+
+A cópia do SQLite contém texto e referências a mídias. Ela não contém as gravações. Preserve a estrutura e os caminhos das bibliotecas. Arquivos restaurados em outro disco podem precisar de verificação manual. Para dados confidenciais, use um local privado e protegido pelo sistema operacional.
