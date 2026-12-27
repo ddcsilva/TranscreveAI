@@ -602,7 +602,7 @@ class SessionHistoryWidget(QWidget):
         self._btn_reexportar.setEnabled(False)
         self._clear_actions()
         self._lbl_status.setText("Excluindo sessão…")
-        self._semantic_worker.cancel_insights(row.source_id)
+        self._semantic_worker.cancel_insights(row.source_id, row.source_type)
         self._delete_req.emit(row.source_type, row.source_id)
 
     @Slot(str, str)

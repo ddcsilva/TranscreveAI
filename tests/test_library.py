@@ -134,3 +134,22 @@ os._exit(0)
         assert all(r["protected"] for r in tracks(library, "abrupt"))
     finally:
         lock.unlock()
+
+
+def test_retry_after_only_one_track_was_removed(library, monkeypatch):
+    from pathlib import Path
+
+    paths = record(library)
+    original = Path.unlink
+
+    def fail_on_system(path, *args, **kwargs):
+        if path == paths["loopback"]:
+            raise PermissionError
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", fail_on_system)
+        assert remove_audio(library, "meeting") == 1
+        assert not paths["mic"].exists()
+    assert retry_deletions(library) == 0
+    assert not paths["loopback"].exists()

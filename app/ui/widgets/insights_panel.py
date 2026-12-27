@@ -106,7 +106,7 @@ class InsightsPanel(QWidget):
     """
 
     generate_requested = Signal(str, str)  # (session_id, source_type)
-    cancel_requested = Signal(str)  # session_id
+    cancel_requested = Signal(str, str)
     check_db_requested = Signal(str, str)  # (session_id, source_type)
 
     _STATE_IDLE = 0
@@ -157,10 +157,12 @@ class InsightsPanel(QWidget):
         # solicita verificação assíncrona ao worker
         self.check_db_requested.emit(session_id, source_type)
 
-    @Slot(str, bool)
-    def apply_check_result(self, session_id: str, has_insights: bool) -> None:
+    @Slot(str, bool, str)
+    def apply_check_result(
+        self, session_id: str, has_insights: bool, source_type: str | None = None
+    ) -> None:
         """Resposta da verificação assíncrona disparada por ``load_session``."""
-        if session_id != self._session_id:
+        if session_id != self._session_id or (source_type and source_type != self._source_type):
             return
         if has_insights:
             self._load_and_show()
@@ -211,9 +213,9 @@ class InsightsPanel(QWidget):
         self._stop_waiting_pulse()
         self._load_and_show()
 
-    @Slot(str, str)
-    def apply_error(self, session_id: str, msg: str) -> None:
-        if session_id != self._session_id:
+    @Slot(str, str, str)
+    def apply_error(self, session_id: str, msg: str, source_type: str | None = None) -> None:
+        if session_id != self._session_id or (source_type and source_type != self._source_type):
             return
         self._stop_waiting_pulse()
         if self._source_type and self._has_previous:
@@ -390,7 +392,7 @@ class InsightsPanel(QWidget):
         self._stop_waiting_pulse()
         self._lbl_progresso.setText("Cancelando…")
         self._btn_cancelar.setEnabled(False)
-        self.cancel_requested.emit(self._session_id)
+        self.cancel_requested.emit(self._session_id, self._source_type)
 
     def _ao_exportar(self, fmt: str) -> None:
         """Exporta insights como .md, .txt ou copia para clipboard."""
@@ -411,6 +413,8 @@ class InsightsPanel(QWidget):
             log.error("insights_panel.export_failed", exc=str(exc))
             return
 
+        if analyzed != current:
+            summary = f"Análise da versão {analyzed} · transcrição atual v{current}\n\n{summary}"
         if fmt == "clipboard":
             text = _build_export_txt(summary, topics, highlights)
             QGuiApplication.clipboard().setText(text)

@@ -287,3 +287,14 @@ QLabel#runtimeInfo {
 QFrame[frameShape="4"], QFrame[frameShape="5"] {
     color: #313244;
 }
+
+QLabel#reviewHeading {
+    color: #cdd6f4;
+    font-size: 19px;
+    font-weight: 600;
+    padding: 4px 0;
+}
+QLabel#saved {
+    color: #a6e3a1;
+    padding: 0 4px;
+}

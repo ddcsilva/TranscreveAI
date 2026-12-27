@@ -15,7 +15,7 @@ def main() -> int:
     # Inicializa schema do DB no startup
     from app.database.connection import get_connection
 
-    get_connection()
+    get_connection().close()
 
     # Importa Qt depois do logging
     from PySide6.QtWidgets import QApplication

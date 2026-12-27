@@ -150,3 +150,60 @@ def test_async_stop_on_close_is_responsive(meeting, monkeypatch, tmp_path):
         window.close()
         wait_for(lambda: not window.isVisible())
     assert not window.thread.isRunning()
+
+
+def test_pause_resume_video_and_missing_file(meeting, tmp_path, monkeypatch):
+    import subprocess
+    import threading
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    import sounddevice
+
+    video = tmp_path / "demo.mkv"
+    audio = media_paths(meeting, "demo")["mic"]
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=black:s=16x16:d=1",
+            "-i",
+            str(audio),
+            "-c:v",
+            "ffv1",
+            "-c:a",
+            "copy",
+            str(video),
+        ],
+        check=True,
+        timeout=15,
+    )
+    output = Mock()
+    at_second = threading.Event()
+    resume = threading.Event()
+
+    def write(_):
+        if output.write.call_count == 2:
+            at_second.set()
+            resume.wait(5)
+
+    output.write.side_effect = write
+    monkeypatch.setattr(sounddevice, "OutputStream", lambda **_: nullcontext(output))
+    player = Player({"file": video})
+    player.play(0.6)
+    assert at_second.wait(5)
+    player.pause()
+    resume.set()
+    wait_for(lambda: not player.playing)
+    assert player.position == pytest.approx(0.65)
+    player.play()
+    wait_for(lambda: not player.playing)
+    assert not player.error and player.position == 0
+    video.unlink()
+    player.play()
+    wait_for(lambda: not player.playing)
+    assert player.error

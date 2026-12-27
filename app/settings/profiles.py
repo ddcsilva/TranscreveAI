@@ -63,7 +63,7 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         overlap_seconds=0.3,
         vad_enabled=True,
         allow_cloud=False,
-        label="Balanced (RTX, turbo) - padrao",
+        label="Balanced (RTX, turbo) · padrão",
         description="Modelo multilíngue local. GPU recomendada.",
     ),
     Profile.ULTRA_REALTIME: ProfileConfig(
@@ -90,7 +90,7 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         vad_enabled=True,
         allow_cloud=False,
         label="Premium Accuracy (large-v3 local)",
-        description="Maxima qualidade local com large-v3. Latencia maior; usar para refinamento.",
+        description="Maior precisão local com large-v3. Latência maior; usar para refinamento.",
     ),
     Profile.OFFLINE_SAFE: ProfileConfig(
         profile=Profile.OFFLINE_SAFE,
@@ -102,7 +102,7 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         overlap_seconds=0.3,
         vad_enabled=True,
         allow_cloud=False,
-        label="Offline Safe (cloud bloqueado)",
+        label="Offline Safe (nuvem bloqueada)",
         description="Mesmo com API keys configuradas, qualquer provider cloud e bloqueado.",
     ),
 }

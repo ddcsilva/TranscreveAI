@@ -253,7 +253,23 @@ def test_main_window_offline_startup(qapp, monkeypatch, tmp_path):
     finally:
         window.close()
         loop = QEventLoop()
-        QTimer.singleShot(400, loop.quit)
+        # O encerramento aguarda a sondagem do hardware, que varia por máquina.
+        timer = QTimer()
+        timer.timeout.connect(lambda: None if window.isVisible() else loop.quit())
+        timer.start(25)
+        QTimer.singleShot(5000, loop.quit)
         loop.exec()
+        timer.stop()
+    assert not window.isVisible()
     assert not window.thread.isRunning()
     assert not window._session_history._thread.isRunning()
+
+
+def test_check_and_error_ignore_other_origin(panel):
+    panel.load_session("igual", "batch")
+    panel.apply_check_result("igual", False, "realtime")
+    assert not panel._btn_gerar.isEnabled()
+    panel.apply_error("igual", "falha externa", "realtime")
+    assert "falha externa" not in panel._lbl_idle.text()
+    panel.apply_check_result("igual", False, "batch")
+    assert panel._btn_gerar.isEnabled()

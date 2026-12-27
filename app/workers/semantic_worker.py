@@ -36,44 +36,45 @@ class SemanticWorker(QObject):
     ------
     insight_progress : InsightProgressEvent
     insights_ready   : InsightsReadyEvent
-    insights_error   : (session_id: str, message: str)
+    insights_error   : (session_id: str, message: str, source_type: str)
     """
 
     insight_progress = Signal(object)  # InsightProgressEvent
     insights_ready = Signal(object)  # InsightsReadyEvent
-    insights_error = Signal(str, str)  # (session_id, error_message)
-    insights_check_result = Signal(str, bool)  # (session_id, has_insights)
+    insights_error = Signal(str, str, str)
+    insights_check_result = Signal(str, bool, str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._runner = AsyncRunner()
         self._runner.start()
-        self._active_jobs: dict[str, Future[None]] = {}
+        self._active_jobs: dict[tuple[str, str], Future[None]] = {}
 
     @Slot(str, str)
     def generate_insights(self, session_id: str, source_type: str) -> None:
         """Inicia o pipeline completo para *session_id*. Retorna imediatamente."""
-        if session_id in self._active_jobs:
+        key = (source_type, session_id)
+        if key in self._active_jobs:
             return
         fut = self._runner.submit(self._run_pipeline(session_id, source_type))
-        self._active_jobs[session_id] = fut
-        fut.add_done_callback(lambda f: self._on_done(session_id, f))
+        self._active_jobs[key] = fut
+        fut.add_done_callback(lambda f: self._on_done(key, f))
 
-    @Slot(str)
-    def cancel_insights(self, session_id: str) -> None:
+    @Slot(str, str)
+    def cancel_insights(self, session_id: str, source_type: str) -> None:
         """Cancela o job ativo da sessão (se houver)."""
-        job = self._active_jobs.get(session_id)
+        job = self._active_jobs.get((source_type, session_id))
         if job is None:
             return
         if job.cancel():
-            self.insights_error.emit(session_id, "Geração cancelada.")
+            self.insights_error.emit(session_id, "Geração cancelada.", source_type)
             log.info("semantic_worker.cancelled", session_id=session_id)
 
     @Slot(str, str)
     def check_insights(self, session_id: str, source_type: str) -> None:
         """Verifica de forma assíncrona se há insights persistidos.
 
-        Emite ``insights_check_result(session_id, has_insights)`` ao concluir.
+        Emite ``insights_check_result(session_id, has_insights, source_type)`` ao concluir.
         Executa I/O em thread separada via AsyncRunner.
         """
 
@@ -87,22 +88,23 @@ class SemanticWorker(QObject):
                         return bool(AIRepository(conn, source_type).get_final_summary(session_id))
 
                 has = await asyncio.to_thread(_check)
-                self.insights_check_result.emit(session_id, has)
+                self.insights_check_result.emit(session_id, has, source_type)
             except Exception as exc:  # noqa: BLE001
                 log.debug("semantic_worker.check_failed", session_id=session_id, error=str(exc))
-                self.insights_check_result.emit(session_id, False)
+                self.insights_check_result.emit(session_id, False, source_type)
 
         self._runner.submit(_do())
 
-    def _on_done(self, session_id: str, fut: Future[None]) -> None:
-        self._active_jobs.pop(session_id, None)
+    def _on_done(self, key: tuple[str, str], fut: Future[None]) -> None:
+        source_type, session_id = key
+        self._active_jobs.pop(key, None)
         if fut.cancelled():
             return
         exc = fut.exception()
         if exc is not None and not isinstance(exc, asyncio.CancelledError):
             msg = f"{type(exc).__name__}: {exc}"
             log.error("semantic_worker.failed", session_id=session_id, error=msg)
-            self.insights_error.emit(session_id, msg)
+            self.insights_error.emit(session_id, msg, source_type)
 
     async def _run_pipeline(  # noqa: C901
         self, session_id: str, source_type: str
@@ -144,7 +146,7 @@ class SemanticWorker(QObject):
         try:
             llm = create_llm_provider(settings)
         except ValueError as exc:
-            self.insights_error.emit(session_id, str(exc))
+            self.insights_error.emit(session_id, str(exc), source_type)
             return
 
         try:
@@ -156,12 +158,14 @@ class SemanticWorker(QObject):
                 )
             if not await llm.is_available():
                 self.insights_error.emit(
-                    session_id, f"{provider_label} indisponível. Verifique a configuração."
+                    session_id,
+                    f"{provider_label} indisponível. Verifique a configuração.",
+                    source_type,
                 )
                 return
             _progress("chunking", 0.05, "Carregando transcrição…")
             if not detail.segments:
-                self.insights_error.emit(session_id, "Sem segmentos para processar.")
+                self.insights_error.emit(session_id, "Sem segmentos para processar.", source_type)
                 return
 
             segments = [

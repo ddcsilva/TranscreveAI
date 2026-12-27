@@ -399,14 +399,14 @@ class MainWindow(QMainWindow):
 
         # Status credenciais cloud (sem expor a chave)
         dg_status = (
-            "✅ chave configurada" if self.settings.deepgram_api_key else "⚪ chave nao configurada"
+            "✅ chave configurada" if self.settings.deepgram_api_key else "⚪ chave não configurada"
         )
         gq_status = (
-            "✅ chave configurada" if self.settings.groq_api_key else "⚪ chave nao configurada"
+            "✅ chave configurada" if self.settings.groq_api_key else "⚪ chave não configurada"
         )
         self.rt_cloud_status = QLabel(
-            f"Cloud: Deepgram {dg_status}  •  Groq {gq_status}  •  "
-            f"opt-in global: {'sim' if self.settings.allow_cloud else 'nao'}"
+            f"Nuvem · Deepgram {dg_status}  •  Groq {gq_status}  •  "
+            f"Envio autorizado · {'sim' if self.settings.allow_cloud else 'não'}"
         )
         self.rt_cloud_status.setWordWrap(True)
         self.rt_cloud_status.setObjectName("noteLabel")
@@ -449,6 +449,7 @@ class MainWindow(QMainWindow):
         self.rt_feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.rt_feedback.setWordWrap(True)
         row.addWidget(self.rt_probe)
+        row.addSpacing(10)
         row.addWidget(self.rt_feedback, 1)
         form.addRow(row)
         self._ao_perfil_mudou()

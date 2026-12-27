@@ -66,7 +66,7 @@ class ReviewDialog(QDialog):
     def __init__(self, detail, query="", parent=None):
         super().__init__(parent)
         self.setWindowTitle("Revisar transcrição · TranscreveAI")
-        self.resize(950, 610)
+        self.resize(980, 595)
         self.tasks = Tasks(self)
         self.key = (detail.row.source_type, detail.row.source_id)
         self.pending = {}
@@ -79,6 +79,16 @@ class ReviewDialog(QDialog):
         self.autosave.setInterval(900)
         self.autosave.timeout.connect(self.save)
         layout = QVBoxLayout(self)
+        title = QHBoxLayout()
+        heading = QLabel("Revisar transcrição")
+        heading.setObjectName("reviewHeading")
+        title.addWidget(heading)
+        title.addStretch()
+        self.status = QLabel()
+        self.status.setObjectName("saved")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
+        title.addWidget(self.status)
+        layout.addLayout(title)
         bar = QHBoxLayout()
         layout.addLayout(bar)
         self.find = QLineEdit(query)
@@ -87,9 +97,7 @@ class ReviewDialog(QDialog):
         self.find.returnPressed.connect(self.locate)
         _button("Próxima", self.locate, bar)
         _button("Renomear falante…", self.rename, bar)
-        self.status = QLabel()
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        bar.addWidget(self.status)
+        _button("Copiar texto", self.copy_text, bar)
         self.table = QTableWidget(0, 3)
         self.table.verticalHeader().setMinimumSectionSize(38)
         self.table.setHorizontalHeaderLabels(
@@ -98,6 +106,8 @@ class ReviewDialog(QDialog):
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setColumnWidth(0, 78)
+        self.table.setColumnWidth(1, 138)
         self.table.setWordWrap(True)
         layout.addWidget(self.table)
         self.table.itemChanged.connect(self.edit)
@@ -114,9 +124,11 @@ class ReviewDialog(QDialog):
                 * max(detail.row.duration_sec or 0, max((s.end_sec for s in self.segs), default=0))
             ),
         )
+        self.seek.setAccessibleName("Posição da reprodução")
         self.seek.sliderReleased.connect(self.jump)
+        self.seek.actionTriggered.connect(self.seek_action)
         self.transport.addWidget(self.seek)
-        self.clock = QLabel("00:00")
+        self.clock = QLabel("00:00 / " + _stamp(self.seek.maximum() / 1000))
         self.transport.addWidget(self.clock)
         self.audio_info = QLabel("Verificando áudio…")
         layout.addWidget(self.audio_info)
@@ -130,12 +142,14 @@ class ReviewDialog(QDialog):
         history = QHBoxLayout()
         layout.addLayout(history)
         self.versions = QComboBox()
+        self.versions.setMinimumWidth(255)
+        self.versions.setAccessibleName("Versão para comparar ou restaurar")
         history.addWidget(self.versions)
         self.compare_button = _button("Comparar", self.compare, history)
         self.restore_button = _button("Restaurar", self.restore, history)
         history.addStretch(1)
         _button("Salvar", self.save, history)
-        _button("Concluir revisão", self.reject, history)
+        _button("Concluir revisão", self.reject, history).setObjectName("primary")
         self.announce_saved()
         if query:
             self.locate()
@@ -168,6 +182,10 @@ class ReviewDialog(QDialog):
         self.table.blockSignals(False)
         self.table.resizeRowsToContents()
 
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self.table.resizeRowsToContents()
+
     def update_versions(self, versions):
         self.versions.clear()
         for n, date in versions:
@@ -197,6 +215,7 @@ class ReviewDialog(QDialog):
             mute.setAutoDefault(False)
             mute.setToolTip("Silenciar ou reativar esta faixa")
             volume = QSlider(Qt.Orientation.Horizontal)
+            volume.setAccessibleName(f"Volume · {label}")
             volume.setRange(0, 100)
             volume.setValue(100)
 
@@ -219,6 +238,11 @@ class ReviewDialog(QDialog):
         if column == 0 and self.player:
             self.player.play(self.segs[row].start_sec)
 
+    def seek_action(self, action):
+        if not self.seek.isSliderDown():
+            self.seek.setValue(self.seek.sliderPosition())
+            self.jump()
+
     def jump(self):
         pos = self.seek.value() / 1000
         if self.player.playing:
@@ -231,7 +255,7 @@ class ReviewDialog(QDialog):
             return
         pos = self.player.position
         self.play_button.setText("Ⅱ Pausar" if self.player.playing else "▶ Ouvir")
-        self.clock.setText(_stamp(pos))
+        self.clock.setText(_stamp(pos) + " / " + _stamp(self.seek.maximum() / 1000))
         if self.player.error:
             self.audio_info.setText(self.player.error)
         if not self.seek.isSliderDown():
@@ -240,6 +264,12 @@ class ReviewDialog(QDialog):
             row = next((i for i, s in enumerate(self.segs) if s.start_sec <= pos < s.end_sec), -1)
             if row >= 0 and self.table.currentRow() != row:
                 self.table.setCurrentCell(row, 0)
+
+    def copy_text(self):
+        from PySide6.QtWidgets import QApplication
+
+        text = " ".join(self.table.item(i, 2).text().strip() for i in range(self.table.rowCount()))
+        QApplication.clipboard().setText(text)
 
     def locate(self):
         n = self.table.rowCount()
