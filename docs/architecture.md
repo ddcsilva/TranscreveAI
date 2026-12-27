@@ -7,7 +7,7 @@ A janela Qt reúne processamento de arquivos, captura, histórico e configuraç�
 1. A janela cria um conjunto de parâmetros para os arquivos selecionados. A fila FIFO mantém um sinal de cancelamento para cada tarefa.
 2. O `JobWorker` roda em uma QThread. Registra o início no banco, executa o pipeline e comunica progresso, segmentos e estado à interface.
 3. O ffprobe lê os metadados. O FFmpeg extrai WAV mono PCM de 16 kHz em um diretório temporário exclusivo. A normalização de volume é opcional. O diretório é descartado após sucesso, falha ou cancelamento.
-4. O motor carrega o modelo pelo nome, dispositivo e precisão. A transcrição pode incluir VAD e marcas por palavra. A diarização opcional usa pyannote.audio diretamente e atribui o falante com maior tempo de fala em cada segmento.
+4. O motor carrega o modelo pelo nome, dispositivo e precisão. A transcrição pode incluir VAD e marcas por palavra. Quando a diarização está ativa, o sherpa-onnx estima os turnos de fala. O aplicativo usa a sobreposição entre os turnos e as palavras para separar as trocas de voz. Se o alinhamento estiver incompleto, mantém o texto original e atribui o falante com maior tempo de fala no segmento. Só armazena as marcas por palavra quando solicitado.
 5. A aplicação persiste o resultado e o idioma reconhecido. O histórico também registra falhas e cancelamentos processados pelo worker.
 
 ## Persistência e busca

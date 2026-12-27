@@ -13,6 +13,7 @@ Aplicativo desktop em português para transformar áudio e vídeo em texto pesqu
 - Arrastar gravações para a fila, acompanhar o progresso e cancelar tarefas.
 - Transcrever pelo microfone ou capturar a saída de áudio do sistema com o complemento de loopback.
 - Ajustar o idioma, normalizar o volume e marcar o início e o fim de cada palavra.
+- Separar as falas de uma gravação com rótulos anônimos, mesmo quando o Whisper reúne várias vozes em um trecho.
 - Localizar falas no histórico com busca textual do SQLite e reexportar sem processar a mídia outra vez.
 - Gerar resumos, tópicos e destaques com Ollama local ou, mediante autorização, Google Gemini.
 
@@ -82,10 +83,16 @@ A instalação básica funciona sem `.env`. O histórico e os registros ficam em
 | Recurso | Onde os dados são processados |
 | --- | --- |
 | Arquivos e perfis locais | No computador, com FFmpeg, Silero VAD e Whisper |
-| Identificação de falantes | Localmente com pyannote.audio e acesso inicial ao modelo |
+| Identificação de falantes | No computador, com sherpa-onnx e dois modelos públicos verificados por SHA-256 |
 | Insights com Ollama | No servidor configurado, por padrão em localhost |
 | Insights com Gemini | Texto enviado ao Google |
 | Ultra Realtime | Áudio enviado ao Deepgram |
+
+Para usar CUDA em Linux x86-64, identificar falantes e capturar o áudio do sistema, inclua os complementos ao iniciar o aplicativo.
+
+```sh
+uv run --locked --extra gpu --extra diarization --extra loopback transcreve-ai
+```
 
 As opções de nuvem ficam desativadas por padrão. Consulte [configuração e credenciais](docs/setup.md#recursos-opcionais) antes de habilitá-las. Revise nomes, números e decisões antes de usar uma transcrição ou um resumo como registro definitivo.
 
@@ -99,15 +106,16 @@ A interface usa **PySide6**. Uma fila FIFO entrega arquivos a um worker em **QTh
 
 ```sh
 uv sync --locked --extra dev
+uv audit --locked
 uv run --locked --extra dev ruff check
 uv run --locked --extra dev ruff format --check
 uv run --locked --extra dev python -m pytest -q
 ```
 
-Em Linux sem tela, defina `QT_QPA_PLATFORM=offscreen`. A suíte exercita a interface, o SQLite e a decodificação real com FFmpeg e PyAV. Os testes automatizados simulam a inferência do modelo e as chamadas externas. O [CI](.github/workflows/ci.yml) também gera um wheel nas duas versões de Python.
+Em Linux sem tela, defina `QT_QPA_PLATFORM=offscreen`. A suíte exercita a interface, o SQLite e a decodificação real com FFmpeg e PyAV. Os testes automatizados simulam a inferência do modelo e as chamadas externas. O [CI](.github/workflows/ci.yml) audita as dependências de todos os complementos e gera um wheel nas duas versões de Python.
 
 ## Créditos e licença
 
-O [histórico original](https://github.com/ddcsilva/TranscreveAI/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) registra os commits de Danilo Silva. O projeto usa [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) e [pyannote.audio](https://github.com/pyannote/pyannote-audio).
+O [histórico original](https://github.com/ddcsilva/TranscreveAI/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) registra os commits de Danilo Silva. O projeto usa [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/), [Qt for Python](https://doc.qt.io/qtforpython-6/) e [pyannote.audio](https://github.com/pyannote/pyannote-audio) como origem do modelo de segmentação. A diarização usa [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html) com pyannote segmentation 3.0 (CNRS) e ERes2Net do [3D-Speaker](https://github.com/modelscope/3D-Speaker).
 
 Código sob [licença MIT](LICENSE). Bibliotecas e modelos mantêm suas próprias licenças e condições de uso.

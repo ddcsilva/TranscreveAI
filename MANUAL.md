@@ -15,7 +15,7 @@ Na aba **Configurações**, escolha o modelo e o idioma. Se a fala estiver em po
 | Marcas por palavra | Análise detalhada no JSON |
 | Diarização | Identificar falantes por rótulos anônimos, com o complemento instalado |
 
-Pressione **Ctrl+O** ou arraste um ou mais arquivos para a tabela. Cada tarefa conserva os parâmetros selecionados quando entrou na fila. Os trechos aparecem no painel de texto conforme o processamento avança. O cancelamento aguarda a etapa em andamento devolver o controle ao aplicativo.
+Pressione **Ctrl+O** ou arraste um ou mais arquivos para a tabela. Cada tarefa conserva os parâmetros selecionados quando entrou na fila. Com a diarização ativa, os trechos aparecem após a separação das vozes. Nos demais casos, aparecem conforme a transcrição avança. O cancelamento aguarda a etapa em andamento devolver o controle ao aplicativo.
 
 ## Salvar e compartilhar
 
@@ -50,7 +50,8 @@ A geração automática, se ativada, usa o provedor selecionado ao concluir uma 
 | FFmpeg ausente | Execute `ffmpeg -version` e `ffprobe -version` no terminal em que abre o programa. Reinicie após ajustar o PATH. |
 | Modelo não inicia | Confira a conexão para o primeiro download e o espaço disponível. Tente `small` em CPU. |
 | Uso de memória alto | Reduza o lote para 1 e escolha um modelo menor. |
-| Sem falantes identificados | Verifique o token e o acesso ao Community-1. A transcrição continua mesmo se a diarização falhar. |
+| Sem falantes identificados | Confira a instalação do [complemento de diarização](docs/setup.md#recursos-opcionais) e a conexão no primeiro download. A transcrição continua mesmo se a diarização falhar. |
+| Loopback indisponível | Confira o complemento `loopback` e o monitor da saída padrão. O aplicativo interrompe a abertura se não encontrar o monitor correspondente. |
 | Microfone indisponível | Confira as permissões do sistema, o dispositivo escolhido e o PortAudio. |
 | Ollama indisponível | Verifique se o servidor está ativo e se o nome selecionado aparece em `ollama list`. |
 
