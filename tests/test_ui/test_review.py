@@ -1,213 +1,208 @@
-import time
 from contextlib import closing
 
-import numpy as np
 import pytest
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QMessageBox
 
-from app.core import config
-from app.core.events import SegmentEvent
-from app.database.connection import get_connection
-from app.database.library import Recorder, media_paths
-from app.database.realtime_repo import RealtimeRepository
+from app.database.library import media_paths
 from app.database.session_service import SessionService
-from app.realtime.playback import Player, mix
-from app.ui.widgets.review import ReviewDialog
-from app.ui.widgets.session_history import SessionHistoryWidget
+from app.ui.pages.library import LibraryPage
+from app.ui.widgets.speech_table import SPEAKER, TEXT, matches
+from app.workers.job_queue import JobQueue
 
+from .conftest import add_file, wait_for
 
-def wait_for(condition):
-    deadline = time.monotonic() + 5
-    while not condition() and time.monotonic() < deadline:
-        QTest.qWait(15)
-        time.sleep(0.005)
-    assert condition()
+DEMO = ("realtime", "demo")
+YES = QMessageBox.StandardButton.Yes
+CANCEL = QMessageBox.StandardButton.Cancel
 
 
 @pytest.fixture()
-def meeting(monkeypatch, tmp_path):
-    app = QApplication.instance() or QApplication([])
-    settings = config.Settings(_env_file=None, data_dir=tmp_path)
-    settings.ensure_dirs()
-    monkeypatch.setattr(config, "_settings", settings)
-    with closing(get_connection()) as conn:
-        repo = RealtimeRepository(conn)
-        repo.start_session(
-            "demo", profile="balanced", provider="local", model="small", language="pt", source="mix"
-        )
-        recorder = Recorder(conn, "demo", ("mic", "loopback"))
-        recorder.write({"mic": np.ones(16000) * 0.25, "loopback": np.ones(16000) * 0.75})
-        recorder.close()
-        repo.append_event("demo", SegmentEvent("demo", 0, 0, 0.5, "Reunião", is_final=True))
-        repo.append_event("demo", SegmentEvent("demo", 1, 0.5, 1, "quinta", is_final=True))
-        repo.finish_session("demo")
-        conn.execute("""INSERT INTO ai_summaries(id,session_id,source_type,summary_type,content,model_used)
-                       VALUES('a','demo','realtime','final','quinta','local')""")
-        yield conn
-    app.processEvents()
+def page(data):
+    from app.transcription.schemas import TranscriptionParams
+
+    widget = LibraryPage(JobQueue(), TranscriptionParams)
+    widget.resize(1000, 700)
+    widget.show()
+    yield widget
+    widget.shutdown()
+    widget.close()
 
 
-def test_review_save_close_stale_notice_and_audio_only(meeting, monkeypatch):
-    history = SessionHistoryWidget()
-    history.show()
-    calls = []
-    history._insights_panel.generate_requested.connect(lambda *args: calls.append(args))
-    try:
-        wait_for(lambda: history._model.rowCount() == 1)
-        history._ao_duplo_clique(history._model.index(0, 0))
-        wait_for(history._review.isEnabled)
-        dialog = ReviewDialog(history._detail, "reuniao", history)
-        dialog.show()
-        wait_for(lambda: dialog.player is not None)
-        assert dialog.table.currentRow() == 0
-        dialog.table.item(1, 2).setText("sexta")
-        dialog.table.item(1, 1).setText("Ana")
-        dialog.reject()
-        wait_for(lambda: not dialog.isVisible())
-        history._reload_detail()
-        wait_for(lambda: bool(history._insights_panel.notice.text()))
-        assert "desatualizada" in history._insights_panel.notice.text()
-        assert history._detail.segments[1].speaker == "Ana"
-        assert "sexta" in history._txt_segmentos.toPlainText()
-        history._protect.click()
-        wait_for(lambda: history._detail and history._detail.protected)
-        monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Cancel)
-        history._remove_audio.click()
-        assert len(media_paths(meeting, "demo")) == 2
-        monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.Yes)
-        history._remove_audio.click()
-        wait_for(lambda: history._detail and history._detail.audio_count == 0)
-        dialog = ReviewDialog(history._detail, parent=history)
-        dialog.show()
-        wait_for(lambda: bool(dialog.versions.count()))
-        assert not dialog.play_button.isEnabled()
-        dialog.restore()
-        wait_for(lambda: dialog.version == 2)
-        assert dialog.table.item(1, 2).text() == "quinta"
-        dialog.reject()
-        assert calls == []
-    finally:
-        history.close()
+def open_session(page, key):
+    page.open(key)
+    wait_for(lambda: page.view.detail is not None and page.key == key)
+    wait_for(lambda: bool(page.view.editor.versions))
 
 
-def test_player_seek_mute_and_unavailable_output(meeting, monkeypatch):
-    import sys
-    from contextlib import nullcontext
-    from unittest.mock import Mock
-
-    sounddevice = Mock()
-    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
-
-    paths = media_paths(meeting, "demo")
-    player = Player(paths)
-    output = Mock()
-    monkeypatch.setattr(sounddevice, "OutputStream", lambda **_: nullcontext(output))
-    player.gains["loopback"] = 0
-    player.play(0.5)
-    wait_for(lambda: not player.playing)
-    got = np.concatenate([call.args[0] for call in output.write.call_args_list])
-    assert len(got) == 8000
-    assert np.allclose(got, 0.25, atol=0.001)
-    assert np.allclose(
-        mix({"mic": np.ones(1), "loopback": np.ones(2)}, {"mic": 1, "loopback": 0.5}), [1, 0.5]
-    )
-    monkeypatch.setattr(sounddevice, "OutputStream", Mock(side_effect=OSError))
-    player.play()
-    wait_for(lambda: not player.playing)
-    assert player.error
+def stored(kind, sid):
     with closing(SessionService()) as svc:
-        assert svc.build_result("realtime", "demo").segments[1].text == "quinta"
+        return svc.get_session_detail(kind, sid)
 
 
-def test_async_stop_on_close_is_responsive(meeting, monkeypatch, tmp_path):
-    from threading import Event
+def test_edit_versions_stale_notice_and_audio_removal(meeting, page, monkeypatch):
+    calls = []
+    page.view.insights.generate_requested.connect(lambda *args: calls.append(args))
+    open_session(page, DEMO)
+    editor, insights = page.view.editor, page.view.insights
+    assert editor.player is not None
+    wait_for(lambda: insights._stack.currentIndex() == insights._STATE_READY)
+    editor.table.item(1, TEXT).setText("sexta")
+    editor.table.item(1, SPEAKER).setText("Ana")
+    editor.save()
+    wait_for(lambda: editor.version == 1)
+    assert "desatualizada" in insights.notice.text()
+    segment = stored(*DEMO).segments[1]
+    assert (segment.text, segment.speaker) == ("sexta", "Ana")
 
-    from app.realtime.realtime_pipeline import RealtimePipeline
-    from app.ui.main_window import MainWindow
+    page.change_audio(remove=False)
+    wait_for(lambda: page.view.detail.protected)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: CANCEL)
+    page.change_audio(remove=True)
+    assert len(media_paths(meeting, "demo")) == 2
+    monkeypatch.setattr(QMessageBox, "question", lambda *_: YES)
+    page.change_audio(remove=True)
+    wait_for(lambda: page.view.detail.audio_count == 0)
+    wait_for(lambda: bool(editor.versions))
+    assert not editor.play_button.isVisible()
 
-    monkeypatch.chdir(tmp_path)
-    gate = Event()
-
-    def finish(_):
-        gate.wait(5)
-        return "finished"
-
-    monkeypatch.setattr(RealtimePipeline, "start", lambda _: None)
-    monkeypatch.setattr(RealtimePipeline, "stop", finish)
-    window = MainWindow()
-    window.show()
-    try:
-        window.rt_fonte.setCurrentIndex(2)
-        assert not window.rt_record.isChecked()
-        window.rt_btn_iniciar.click()
-        wait_for(window.rt_btn_parar.isEnabled)
-        window._ao_segmento(SegmentEvent("rt-old", 0, 0, 1, "evento antigo", is_final=True))
-        assert not window.painel_rt.toPlainText()
-        window.close()
-        assert "Finalizando" in window.rt_feedback.text()
-        assert window.isVisible() and not window.rt_btn_exportar.isEnabled()
-    finally:
-        gate.set()
-        window.close()
-        wait_for(lambda: not window.isVisible())
-    assert not window.thread.isRunning()
+    editor.save(restore=0)
+    wait_for(lambda: editor.version == 2)
+    assert editor.table.text(1) == "quinta"
+    assert calls == []
 
 
-def test_pause_resume_video_and_missing_file(meeting, tmp_path, monkeypatch):
-    import subprocess
-    import sys
-    import threading
-    from contextlib import nullcontext
-    from unittest.mock import Mock
+def test_leaving_a_session_waits_for_the_edit(meeting, page):
+    add_file(meeting, "b", "/a/outro.wav")
+    page.refresh()
+    open_session(page, DEMO)
+    table = page.view.editor.table
+    table.setCurrentCell(1, TEXT)
+    table.editItem(table.item(1, TEXT))
+    field = table.delegate.editor
+    field.selectAll()
+    QTest.keyClicks(field, "sexta")
+    # Sem sair do campo: trocar de sessão precisa confirmar o que está sendo digitado.
+    page.open(("batch", "b"))
+    wait_for(lambda: page.key == ("batch", "b"))
+    assert stored(*DEMO).segments[1].text == "sexta"
 
-    sounddevice = Mock()
-    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
 
-    video = tmp_path / "demo.mkv"
-    audio = media_paths(meeting, "demo")["mic"]
-    subprocess.run(
-        [
-            "ffmpeg",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "color=black:s=16x16:d=1",
-            "-i",
-            str(audio),
-            "-c:v",
-            "ffv1",
-            "-c:a",
-            "copy",
-            str(video),
-        ],
-        check=True,
-        timeout=15,
-    )
-    output = Mock()
-    at_second = threading.Event()
-    resume = threading.Event()
+def test_failed_save_can_keep_the_session_open(meeting, page, monkeypatch):
+    from app.ui.widgets import speech_editor
 
-    def write(_):
-        if output.write.call_count == 2:
-            at_second.set()
-            resume.wait(5)
+    add_file(meeting, "b", "/a/outro.wav")
+    page.refresh()
+    open_session(page, DEMO)
 
-    output.write.side_effect = write
-    monkeypatch.setattr(sounddevice, "OutputStream", lambda **_: nullcontext(output))
-    player = Player({"file": video})
-    player.play(0.6)
-    assert at_second.wait(5)
-    player.pause()
-    resume.set()
-    wait_for(lambda: not player.playing)
-    assert player.position == pytest.approx(0.65)
-    player.play()
-    wait_for(lambda: not player.playing)
-    assert not player.error and player.position == 0
-    video.unlink()
-    player.play()
-    wait_for(lambda: not player.playing)
-    assert player.error
+    def fail(*_):
+        raise OSError("disco cheio")
+
+    monkeypatch.setattr(speech_editor, "_write", fail)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: CANCEL)
+    editor = page.view.editor
+    editor.table.item(0, TEXT).setText("rascunho")
+    page.open(("batch", "b"))
+    wait_for(lambda: page._loading is None)
+    assert page.key == DEMO and editor.table.text(0) == "rascunho"
+    assert editor.pending
+    page.open(("batch", "b"))
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_: QMessageBox.StandardButton.Discard)
+    wait_for(lambda: page.key == ("batch", "b"))
+
+
+def test_enter_confirms_and_escape_discards(meeting, page):
+    open_session(page, DEMO)
+    table = page.view.editor.table
+    table.setFocus()
+    table.setCurrentCell(0, TEXT)
+    QTest.keyClick(table, Qt.Key.Key_Return)
+    field = table.delegate.editor
+    field.selectAll()
+    QTest.keyClicks(field, "Encontro")
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    assert table.text(0) == "Encontro" and not table.is_editing()
+    table.editItem(table.item(0, TEXT))
+    QTest.keyClicks(table.delegate.editor, " apagado")
+    QTest.keyClick(table.delegate.editor, Qt.Key.Key_Escape)
+    assert table.text(0) == "Encontro"
+    page.view.editor.save()
+    wait_for(lambda: page.view.editor.version == 1)
+
+
+def test_find_reaches_every_match_and_reports_none(data, page):
+    add_file(data, "a", "/a/a.wav", ["A reunião", "nada", "outra REUNIAO", "fim"])
+    page.refresh()
+    open_session(page, ("batch", "a"))
+    editor = page.view.editor
+    editor.search("reuniao")
+    assert editor.table.currentRow() == 0 and editor.find_count.text() == "1 de 2"
+    editor.next_match()
+    assert editor.table.currentRow() == 2
+    editor.next_match()
+    assert editor.table.currentRow() == 0
+    editor.previous_match()
+    assert editor.find_count.text() == "2 de 2"
+    editor.search("inexistente")
+    assert editor.find_count.text() == "Nada encontrado"
+    editor.next_match()
+
+
+@pytest.mark.parametrize(
+    "text,terms,found",
+    [
+        ("Reunião, reunião", ["reuniao"], ["Reunião", "reunião"]),
+        ("açãõ e ação", ["acao"], ["açãõ"[:4], "ação"]),
+        ("sem nada", ["x"], []),
+        ("texto", [], []),
+    ],
+)
+def test_marks_cover_the_original_letters(text, terms, found):
+    assert [text[a:b] for a, b in matches(text, terms)] == found
+
+
+def test_rename_speaker_everywhere_or_only_here(data, page, monkeypatch):
+    from PySide6.QtWidgets import QInputDialog
+
+    add_file(data, "a", "/a/a.wav", ["um", "dois", "três"])
+    page.refresh()
+    open_session(page, ("batch", "a"))
+    editor = page.view.editor
+    assert editor.table.isColumnHidden(SPEAKER)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **__: ("Ana", True))
+    for row in (0, 2):
+        editor.table.setCurrentCell(row, TEXT)
+        editor.rename_speaker()
+    assert [editor.table.text(i, SPEAKER) for i in range(3)] == ["Ana", "", "Ana"]
+    assert not editor.table.isColumnHidden(SPEAKER)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_, **__: ("Bia", True))
+    editor.rename_speaker()
+    assert [editor.table.text(i, SPEAKER) for i in range(3)] == ["Bia", "", "Bia"]
+    editor.save()
+    wait_for(lambda: editor.version == 1)
+
+
+def test_versions_dialog_shows_only_what_changed(meeting, page):
+    from app.ui.widgets.versions import VersionsDialog
+
+    open_session(page, DEMO)
+    editor = page.view.editor
+    editor.table.item(1, TEXT).setText("<b>sexta</b>")
+    editor.save()
+    wait_for(lambda: editor.version == 1)
+    dialog = VersionsDialog(editor.key, 1, editor.versions, page)
+    wait_for(lambda: "quinta" in dialog.view.toPlainText())
+    assert "<b>sexta</b>" in dialog.view.toPlainText()
+    assert "Reunião" not in dialog.view.toPlainText()
+    dialog.restore.click()
+    assert dialog.chosen == 0
+
+
+def test_highlight_stays_on_the_last_speech_during_pauses(data, page):
+    add_file(data, "a", "/a/a.wav", ["um", "dois", "três"])
+    data.execute("UPDATE segments SET start_sec=start_sec*10+1, end_sec=start_sec*10+3")
+    page.refresh()
+    open_session(page, ("batch", "a"))
+    rows = [page.view.editor._row_at(t) for t in (0, 1, 2, 8, 11, 500)]
+    assert rows == [-1, 0, 0, 0, 1, 2]

@@ -3,24 +3,23 @@
 from contextlib import closing
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
-    QLabel,
     QLineEdit,
     QMessageBox,
-    QPushButton,
-    QSpinBox,
+    QVBoxLayout,
+    QWidget,
 )
 
 from app.core.config import get_settings
 from app.database.connection import get_connection
 from app.database.library import Preferences, cleanup, due_sessions, recover_interrupted
+from app.ui import formatting
 from app.ui.tasks import Tasks
+from app.ui.widgets.controls import ComboBox, SpinBox, button, label
 
 
 def maintain(prefs=None):
@@ -40,65 +39,64 @@ def maintain(prefs=None):
         return pending, size, files, unavailable
 
 
-class LibrarySettings(QGroupBox):
+class LibrarySettings(QWidget):
+    maintained = Signal()  # tarefas interrompidas já marcadas e limpeza feita
+
     def __init__(self):
-        super().__init__("Gravações e revisões")
+        super().__init__()
         self.tasks = Tasks(self)
-        form = QFormLayout(self)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+        form = QFormLayout()
+        form.setVerticalSpacing(14)
+        form.setHorizontalSpacing(24)
+        layout.addLayout(form)
         with closing(get_connection()) as conn:
             prefs = Preferences.load(conn)
         self.path = QLineEdit(prefs.folder)
         self.path.setPlaceholderText(str(get_settings().data_dir / "recordings"))
         row = QHBoxLayout()
-        row.addWidget(self.path)
-        pick = QPushButton("Escolher…")
-        pick.clicked.connect(self.choose)
-        row.addWidget(pick)
-        form.addRow("Novas gravações", row)
-        self.days = QComboBox()
-        for value in [0, 7, 15, 30, 60, 90, -1]:
-            self.days.addItem(
-                {0: "Somente exclusão manual", -1: "Personalizado"}.get(
-                    value, f"Após {value} dias"
-                ),
-                value,
-            )
-        self.days.setCurrentIndex(max(-1, self.days.findData(prefs.keep_days)))
-        if self.days.currentIndex() < 0:
-            self.days.setCurrentIndex(self.days.count() - 1)
-        self.custom = QSpinBox()
-        self.custom.setRange(1, 36500)
+        row.setSpacing(8)
+        row.addWidget(self.path, 1)
+        row.addWidget(button("Escolher…", self.choose))
+        form.addRow("Pasta das gravações", row)
+        self.days = ComboBox()
+        self.days.addItem("Nunca", 0)
+        for value in (7, 15, 30, 60, 90):
+            self.days.addItem(f"Após {value} dias", value)
+        self.days.addItem("Outro prazo", -1)
+        index = self.days.findData(prefs.keep_days)
+        self.days.setCurrentIndex(index if index >= 0 else self.days.count() - 1)
+        self.custom = SpinBox(1, 36500)
         self.custom.setSuffix(" dias")
         self.custom.setValue(prefs.keep_days or 30)
         self.days.currentIndexChanged.connect(self.toggle)
         self.toggle()
         row = QHBoxLayout()
-        row.addWidget(self.days)
+        row.setSpacing(8)
+        row.addWidget(self.days, 1)
         row.addWidget(self.custom)
-        form.addRow("Limpeza de áudio", row)
-        self.limit = QSpinBox()
-        self.limit.setRange(1, 1000)
+        form.addRow("Apagar áudio antigo", row)
+        self.limit = SpinBox(1, 1000)
         self.limit.setValue(prefs.revisions)
-        form.addRow("Versões por sessão, além do original", self.limit)
+        self.limit.setToolTip("Além do texto original, que é sempre mantido.")
+        form.addRow("Versões guardadas por sessão", self.limit)
         row = QHBoxLayout()
-        save = QPushButton("Salvar preferências")
-        save.clicked.connect(self.save)
-        row.addWidget(save)
-        retry = QPushButton("Verificar pendências")
-        retry.clicked.connect(self.run)
-        row.addWidget(retry)
-        form.addRow(row)
-        self.status = QLabel()
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
-        form.addRow(self.status)
+        row.setSpacing(8)
+        row.addWidget(button("Salvar", self.save, kind="primary"))
+        row.addWidget(button("Verificar pendências", self.run))
+        row.addStretch(1)
+        layout.addLayout(row)
+        self.status = label("", "small", wrap=True)
+        layout.addWidget(self.status)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.run)
         self.timer.start(3600000)
         self.run()
 
     def choose(self):
-        target = QFileDialog.getExistingDirectory(self, "Biblioteca de gravações", self.path.text())
+        target = QFileDialog.getExistingDirectory(self, "Pasta das gravações", self.path.text())
         if target:
             self.path.setText(target)
 
@@ -111,44 +109,43 @@ class LibrarySettings(QGroupBox):
             days = self.custom.value()
         prefs = Preferences(self.path.text().strip(), days, self.limit.value())
         with closing(get_connection()) as conn:
-            affected = due_sessions(conn, days)
-            due = len(affected)
             titles = [
-                conn.execute(
-                    "SELECT started_at || ' · ' || profile FROM realtime_sessions WHERE id=?",
-                    (sid,),
-                ).fetchone()[0]
-                for sid in affected
+                formatting.session_title(
+                    "realtime",
+                    "",
+                    conn.execute(
+                        "SELECT started_at FROM realtime_sessions WHERE id=?", (sid,)
+                    ).fetchone()[0],
+                )
+                for sid in due_sessions(conn, days)
             ]
             old = Preferences.load(conn)
-        if days and old.keep_days != days:
-            if titles:
-                info = QMessageBox(self)
-                info.setWindowTitle("Gravações afetadas")
-                info.setText(
-                    f"{due} reunião(ões) perderão o áudio. Confira as datas em UTC nos detalhes."
-                )
-                info.setDetailedText("\n".join(titles))
-                info.setStandardButtons(
-                    QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel
-                )
-                info.setDefaultButton(QMessageBox.StandardButton.Cancel)
-                if info.exec() != QMessageBox.StandardButton.Ok:
-                    return
-            yes = QMessageBox.StandardButton.Yes
-            cancel = QMessageBox.StandardButton.Cancel
-            if (
-                QMessageBox.question(
-                    self,
-                    "Ativar limpeza automática",
-                    f"Apagar o áudio após {days} dias? {due} reunião(ões) já vencida(s) terão o áudio apagado agora. O texto será preservado.",
-                    yes | cancel,
-                    cancel,
-                )
-                != yes
-            ):
-                return
+        if days and old.keep_days != days and not self.confirm(days, titles):
+            return
         self.run(prefs)
+
+    def confirm(self, days, titles):
+        yes = QMessageBox.StandardButton.Yes
+        cancel = QMessageBox.StandardButton.Cancel
+        now = (
+            f"{len(titles)} já passaram do prazo e perdem o áudio agora."
+            if len(titles) > 1
+            else "Uma já passou do prazo e perde o áudio agora."
+            if titles
+            else "Nenhuma passou do prazo ainda."
+        )
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Apagar áudio antigo")
+        box.setText(
+            f"Apagar o áudio das gravações após {days} dias? {now} "
+            "O texto e as gravações protegidas são mantidos."
+        )
+        if titles:
+            box.setDetailedText("\n".join(titles))
+        box.setStandardButtons(yes | cancel)
+        box.setDefaultButton(cancel)
+        return box.exec() == yes
 
     def run(self, prefs=None):
         if self.tasks.jobs:
@@ -158,18 +155,21 @@ class LibrarySettings(QGroupBox):
 
     def failed(self, exc):
         self.setEnabled(True)
-        self.status.setText(f"Verificação falhou. {exc}")
+        self.status.setText(f"Não foi possível salvar ou verificar. {exc}")
 
     def done(self, data):
         self.setEnabled(True)
         pending, size, files, unavailable = data
-        self.status.setToolTip("\n".join(files))
-        self.status.setText(
-            f"Áudio registrado · {size / 1e6:.1f} MB    |    Faixas com exclusão pendente · {pending}"
-            + (" (passe o mouse para ver os arquivos)" if pending else "")
-            + (
-                f" · {unavailable} faixa(s) para recuperar. Reconecte o disco e verifique as pendências."
-                if unavailable
-                else ""
+        lines = [f"As gravações ocupam {size / 1e6:.1f} MB.".replace(".", ",", 1)]
+        if pending:
+            lines.append(
+                f"{formatting.plural(pending, 'arquivo aguarda', 'arquivos aguardam')} exclusão: "
+                + ", ".join(files)
             )
-        )
+        if unavailable:
+            lines.append(
+                f"{formatting.plural(unavailable, 'arquivo precisa', 'arquivos precisam')} de "
+                "recuperação. Reconecte o disco e verifique."
+            )
+        self.status.setText("\n".join(lines))
+        self.maintained.emit()

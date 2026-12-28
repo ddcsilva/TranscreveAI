@@ -19,6 +19,11 @@ class Tasks(QObject):
         self.jobs.append((_POOL.submit(action), done, failed))
         self.timer.start()
 
+    def abandon(self):
+        """Esquece os retornos pendentes. A tarefa em si termina na thread dela."""
+        self.jobs.clear()
+        self.timer.stop()
+
     def _poll(self):
         for job in self.jobs.copy():
             future, done, failed = job

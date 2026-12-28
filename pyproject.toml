@@ -53,7 +53,7 @@ dev = [
 transcreve-ai = "app.main:main"
 
 [tool.setuptools.package-data]
-"app.ui" = ["styles/*.qss"]
+"app.ui" = ["styles/*.qss", "icons/*.svg", "fonts/*", "assets/*.png"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]

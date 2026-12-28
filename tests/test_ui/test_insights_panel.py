@@ -190,81 +190,6 @@ def test_load_session_no_db_goes_idle(panel: InsightsPanel, tmp_path) -> None:
         reload(cfg_mod)
 
 
-# ── _fmt_seconds helper ───────────────────────────────────────────────────────
-
-
-def test_fmt_seconds_zero(qapp) -> None:
-    from app.ui.widgets.insights_panel import _fmt_seconds
-
-    assert _fmt_seconds(0.0) == "0:00"
-
-
-def test_fmt_seconds_one_minute(qapp) -> None:
-    from app.ui.widgets.insights_panel import _fmt_seconds
-
-    assert _fmt_seconds(60.0) == "1:00"
-
-
-def test_fmt_seconds_complex(qapp) -> None:
-    from app.ui.widgets.insights_panel import _fmt_seconds
-
-    assert _fmt_seconds(125.9) == "2:05"
-
-
-# ── _relevance_color helper ───────────────────────────────────────────────────
-
-
-def test_relevance_color_high(qapp) -> None:
-    from app.ui.widgets.insights_panel import _relevance_color
-
-    assert _relevance_color(0.9).startswith("#2e")
-
-
-def test_relevance_color_mid(qapp) -> None:
-    from app.ui.widgets.insights_panel import _relevance_color
-
-    assert _relevance_color(0.6).startswith("#f5")
-
-
-def test_relevance_color_low(qapp) -> None:
-    from app.ui.widgets.insights_panel import _relevance_color
-
-    assert _relevance_color(0.3).startswith("#54")
-
-
-def test_main_window_offline_startup(qapp, monkeypatch, tmp_path):
-    from PySide6.QtCore import QEventLoop, QTimer
-
-    from app.core import config
-    from app.ui.main_window import MainWindow
-
-    settings = config.Settings(_env_file=None, data_dir=tmp_path, model="turbo")
-    settings.ensure_dirs()
-    monkeypatch.setattr(config, "_settings", settings)
-    monkeypatch.chdir(tmp_path)
-    window = MainWindow()
-    window.show()
-    try:
-        assert window.abas.count() == 4
-        assert window._construir_params().model == "turbo"
-        assert "QMainWindow" in window.styleSheet()
-        window.cfg_llm_modelo.setCurrentIndex(0)
-        assert "TRANSCREVEAI_LLM_PROVIDER" in (tmp_path / ".env").read_text()
-    finally:
-        window.close()
-        loop = QEventLoop()
-        # O encerramento aguarda a sondagem do hardware, que varia por máquina.
-        timer = QTimer()
-        timer.timeout.connect(lambda: None if window.isVisible() else loop.quit())
-        timer.start(25)
-        QTimer.singleShot(5000, loop.quit)
-        loop.exec()
-        timer.stop()
-    assert not window.isVisible()
-    assert not window.thread.isRunning()
-    assert not window._session_history._thread.isRunning()
-
-
 def test_check_and_error_ignore_other_origin(panel):
     panel.load_session("igual", "batch")
     panel.apply_check_result("igual", False, "realtime")
@@ -273,3 +198,37 @@ def test_check_and_error_ignore_other_origin(panel):
     assert "falha externa" not in panel._lbl_idle.text()
     panel.apply_check_result("igual", False, "batch")
     assert panel._btn_gerar.isEnabled()
+
+
+def test_destination_names_the_real_provider(panel, monkeypatch):
+    """Antes o painel dizia "IA local" mesmo quando o texto ia para o Google."""
+    from app.core import config
+
+    cloud = config.Settings(_env_file=None, llm_provider="gemini", gemini_model="gemini-x")
+    monkeypatch.setattr(config, "_settings", cloud)
+    panel.update_destination()
+    assert "Google" in panel.destination.text()
+    local = config.Settings(_env_file=None, llm_provider="ollama")
+    monkeypatch.setattr(config, "_settings", local)
+    panel.update_destination()
+    assert "neste computador" in panel.destination.text()
+
+
+def test_summary_formats_markdown_without_html_or_images(qapp):
+    from app.ui.widgets.insights_panel import _summary_html
+
+    html = _summary_html("**forte** <b onclick=x>cru</b> ![foto](http://exemplo/x.png)")
+    assert "font-weight:600" in html
+    assert "<img" not in html and "http://exemplo" not in html
+    assert "&lt;b onclick" in html
+
+
+def test_saving_to_an_unwritable_place_is_reported(panel, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+
+    monkeypatch.setattr(panel, "_read", lambda: ("resumo", [], [], 0, 0))
+    target = tmp_path / "nao-existe" / "insights.md"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(target), "Markdown (*.md)"))
+    panel._session_id, panel._source_type = "s", "batch"
+    panel._ao_exportar("file")
+    assert "Não foi possível salvar" in panel.notice.text()
