@@ -34,7 +34,7 @@ python -m app.main
 
 O diagnóstico distingue falhas no ambiente básico de avisos sobre microfone e componentes opcionais. Não é necessário configurar chaves para transcrever localmente.
 
-Para ajustar os padrões, copie `.env.example` para `.env` na raiz do clone. No PowerShell use `Copy-Item .env.example .env`. No Bash use `cp .env.example .env`. Preserve o arquivo se ele já existir. Execute o programa nessa pasta e reinicie após alterações manuais.
+Para ajustar os padrões, copie `.env.example` para `.env` na raiz do clone. No PowerShell use `Copy-Item .env.example .env`. No Bash use `cp .env.example .env`. Preserve o arquivo se ele já existir. Execute o programa nessa pasta e reinicie após alterações manuais. Um campo alterado em **Ajustes** passa a valer sobre o `.env` até você usar **Restaurar padrões**.
 
 | Campo | Efeito |
 | --- | --- |
@@ -53,12 +53,12 @@ Com uv, mantenha os complementos desejados na execução, por exemplo `uv run --
 | Complemento | Configuração |
 | --- | --- |
 | `loopback` | Usa SoundCard e o dispositivo de saída padrão. O suporte depende do driver e do sistema de áudio |
-| `diarization` | Executa o sherpa-onnx em CPU. Ative **Identificar falantes localmente** em Configurações |
+| `diarization` | Executa o sherpa-onnx em CPU. Ative **Separar as vozes** em Ajustes |
 | `gpu` | Instala cuBLAS 12 no Linux x86-64 para o reconhecimento de fala com NVIDIA |
 | `ai` | Instala o cliente Gemini. Defina `TRANSCREVEAI_ALLOW_CLOUD=true`, `GEMINI_API_KEY`, `TRANSCREVEAI_LLM_PROVIDER=gemini` e um modelo disponível para sua conta |
-| `cloud` | Instala os clientes Deepgram e Groq. Para Ultra Realtime, habilite a nuvem e configure `DEEPGRAM_API_KEY`. Groq é um adaptador Python para arquivos, sem controle na interface |
+| `cloud` | Instala os clientes Deepgram e Groq. Para o perfil **Deepgram, na nuvem**, habilite a nuvem e configure `DEEPGRAM_API_KEY`. Groq é um adaptador Python para arquivos, sem controle na interface |
 
-**Ollama local** usa HTTP e dispensa complementos Python. Com o servidor em execução, baixe o modelo configurado, por exemplo `ollama pull qwen3:14b`. Para usar menos memória, rode `ollama pull qwen3:1.7b` ou `ollama pull qwen3:8b` e selecione-o em Configurações. A escolha do modelo de insights é gravada no `.env` da pasta de execução. Um servidor Ollama remoto requer HTTPS e autorização de nuvem.
+**Ollama local** usa HTTP e dispensa complementos Python. Com o servidor em execução, baixe o modelo configurado, por exemplo `ollama pull qwen3:14b`. Para usar menos memória, rode `ollama pull qwen3:1.7b` ou `ollama pull qwen3:8b` e selecione-o em Ajustes. A escolha do modelo de insights é gravada no `.env` da pasta de execução. Um servidor Ollama remoto requer HTTPS e autorização de nuvem.
 
 **GPU NVIDIA** requer um driver compatível com CUDA 12. A detecção usa o CTranslate2 e verifica se o cuBLAS está disponível. No Windows, disponibilize o cuBLAS 12 no sistema. O modo automático usa CPU se a GPU estiver indisponível. Para conferir o dispositivo no Linux x86-64, execute `uv run --locked --extra gpu python scripts/verify_env.py`.
 

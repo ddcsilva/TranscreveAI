@@ -1,5 +1,7 @@
 # TranscreveAI
 
+![TranscreveAI. From speech to text on your computer, with the tagline in Portuguese](docs/images/capa.png)
+
 [![CI](https://github.com/ddcsilva/transcreve-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/ddcsilva/transcreve-ai/actions/workflows/ci.yml)
 [![Python 3.11 and 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-57606A?style=flat)](pyproject.toml)
 [![License MIT](https://img.shields.io/badge/License-MIT-57606A?style=flat)](LICENSE)
@@ -8,14 +10,14 @@ Transcribe a recording or a live meeting on your computer. Click a timestamp to 
 
 [Download v0.2.0](https://github.com/ddcsilva/transcreve-ai/releases/tag/v0.2.0) · [Getting started](#getting-started) · [Record a meeting](#record-a-meeting) · [User manual in Portuguese](MANUAL.md) · [Português](README.pt-BR.md)
 
-![Transcript editor with a search for “material”, a selected speaker turn, playback controls and the original version available to restore](docs/images/revisao.png)
+![Library with sessions on the left and the open transcript on the right, showing timestamps, speakers, the highlighted turn being played and audio controls](docs/images/revisao.png)
 
 ## Features
 
-- Drop audio or video files into a queue, track progress and cancel jobs. Choose a language, normalize volume and enable word timestamps.
+- Drop audio or video files on the window, track progress and cancel at any time. Choose a language, normalize volume and enable word timestamps.
 - Separate speakers with anonymous labels, even when Whisper groups several voices into one segment. Rename a speaker in one turn or across the session.
 - Record the microphone and system output separately, then mute either track or adjust its playback volume. Protect selected recordings from automatic deletion.
-- Search the current transcript, compare saved versions and restore the original. Export again without running recognition a second time.
+- Find files and recordings in a single library. Search matches partial words and file names. Compare saved versions and restore the original. Export again without running recognition a second time.
 - Generate summaries, topics and highlights with Ollama or Google Gemini. After an edit, the app flags the previous analysis and waits for you to request an update.
 
 | Export | What you get |
@@ -64,6 +66,14 @@ git clone https://github.com/ddcsilva/transcreve-ai.git
 cd transcreve-ai
 ```
 
+**Quick launch with [uv](https://docs.astral.sh/uv/)**
+
+- **Linux** — run `bash TranscreveAI.sh`. To add the app to your applications menu, run `bash TranscreveAI.sh --atalho` once.
+- **Windows** — double-click `TranscreveAI.bat`.
+- **Diagnostics** — run `bash TranscreveAI.sh --check` or `.\TranscreveAI.bat --check` in PowerShell.
+
+The launchers use uv to prepare the environment with system audio support. The first run may download dependencies. Without uv, they use an existing configured `.venv`.
+
 Use [uv](https://docs.astral.sh/uv/) to install the locked dependencies and open the app.
 
 ```sh
@@ -83,8 +93,6 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m app.main
 ```
 
-After installation, `TranscreveAI.bat` also starts the app.
-
 **Linux · Bash**
 
 ```bash
@@ -100,21 +108,21 @@ python -m app.main
 
 ### Transcribe and review a file
 
-1. Open **Configurações** (settings). The default model is `turbo`. For a CPU trial, choose `small`, batch size 1 and the recording language. Each model needs a first download from Hugging Face. You can then transcribe files offline.
-2. Press **Ctrl+O** and choose a short recording. Wait for **concluído** and the timestamped transcript.
-3. Open **Sessões**, search for a phrase and double-click the result. Choose **Revisar e ouvir**. Click the timestamp to listen. Double-click a name or sentence to edit it.
-4. Once **Salvo** appears, finish the review and use **Reexportar**. The search index and new exports reflect your edits. To export several formats from the queue, select the completed row and press **Ctrl+E**.
+1. Open **Ajustes** (settings). The default model is **Turbo**. For a CPU trial, choose **Small** and the recording language. Each model needs a first download from Hugging Face. You can then transcribe files offline.
+2. Press **Ctrl+O** or drop a short recording on the window. The text appears in **Biblioteca** (library) as recognition advances.
+3. Click a timestamp to listen. Double-click a name or sentence to correct it. Edits are saved automatically.
+4. Press **Ctrl+E** and pick the formats. Search and exports already reflect your edits.
 
 <details>
-<summary>See the completed job and saved session</summary>
+<summary>See a transcription in progress and a search</summary>
 
-![Completed transcription with four timestamped passages in Portuguese](docs/images/transcricao.png)
+![File being transcribed, with progress drawn as a yellow marker stroke under its name and speech appearing on the right](docs/images/transcricao.png)
 
-![Saved meeting with model, language, duration and four speaker turns](docs/images/sessoes.png)
+![Dark theme with a search for “protótipo” and the word highlighted in the text](docs/images/sessoes.png)
 
 </details>
 
-The screenshots use synthetic Portuguese speech on Linux. The queue shows `small` on CPU. The history and editor show `turbo` on CUDA with fictional speaker names added during review.
+The screenshots were taken on Linux with demo data. Names and speech are fictional. The app follows the system’s light or dark theme.
 
 ### Record a meeting
 
@@ -124,7 +132,7 @@ If you installed the wheel with `loopback`, open `transcreve-ai`. From a source 
 uv run --locked --extra loopback transcreve-ai
 ```
 
-Get permission from participants first. Under **Tempo Real**, choose a local profile and **Microfone + sistema**. Use **Testar níveis por 3 s** to check both inputs. To keep the audio, select **Salvar áudio desta sessão** and confirm when starting. Wait for **Finalizando** to finish before exporting.
+Get permission from participants first. Under **Gravar** (record), choose **Os dois** to capture the microphone and the computer’s sound. The level check is under **Mais opções**. To keep the audio, select **Guardar também o áudio** and confirm when starting. The session opens in the library when you stop.
 
 Recording and automatic deletion are off by default. The two WAV tracks use about 230 MB per hour. System audio includes other apps and notifications. All remote participants share that track. See [retention, recovery and deletion](MANUAL.md#biblioteca-de-gravações).
 
@@ -132,7 +140,7 @@ Recording and automatic deletion are off by default. The two WAV tracks use abou
 
 The base installation works without a `.env` file. History and logs default to `~/.transcreveai/`. **The app does not encrypt the database, backups or recordings.** JSON exports can include the original file path. Check names, numbers and decisions before sharing transcripts or summaries.
 
-Cloud access is off by default. Ollama uses the configured server, initially localhost. Gemini sends transcript text to Google. The **Ultra Realtime** profile streams one audio source to Deepgram. Review [optional dependencies, credentials and permissions](docs/setup.md#recursos-opcionais) before enabling these services.
+Cloud access is off by default. Ollama uses the configured server, initially localhost. Gemini sends transcript text to Google. The **Deepgram, na nuvem** profile streams one audio source to Deepgram. Review [optional dependencies, credentials and permissions](docs/setup.md#recursos-opcionais) before enabling these services.
 
 For CUDA on Linux x86-64, speaker labels and system audio capture, keep all three extras in the launch command.
 
@@ -142,7 +150,7 @@ uv run --locked --extra gpu --extra diarization --extra loopback transcreve-ai
 
 ## Technical decisions
 
-**One transcript, two tracks.** The app reads 20 ms of audio at a time to reduce input buffering. It aligns the sources in 100 ms blocks at 16 kHz and sends one mix to Whisper. Saving each source before overlapping recognition windows avoids duplicating the audio. Overlapping speech can still require manual correction.
+**One transcript, two tracks.** The app reads 20 ms of audio at a time to reduce input buffering. It aligns the sources in 100 ms blocks at 16 kHz and sends one mix to Whisper. A voice detector closes each sentence when the speaker pauses. Until then, the provisional text is refined. Overlapping speech can still require manual correction.
 
 **Recoverable edits.** Each saved version stores its differences from the original. Restoring a version creates a new revision when the content changes. Editing a sentence removes its outdated word timestamps from JSON while preserving the segment times.
 

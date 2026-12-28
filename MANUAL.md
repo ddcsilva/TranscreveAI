@@ -1,96 +1,127 @@
 # Manual do TranscreveAI
 
-[Instalação](docs/setup.md) · [Perfis de tempo real](docs/hybrid-realtime.md) · [Início](README.pt-BR.md)
+[Instalação](docs/setup.md) · [Perfis de captura](docs/hybrid-realtime.md) · [Início](README.pt-BR.md)
 
-## Transcrever uma gravação
+A lateral tem três áreas. A **Biblioteca** reúne os arquivos transcritos e as gravações. **Gravar** transcreve uma conversa ao vivo. **Ajustes** guarda as escolhas, que continuam valendo na próxima abertura.
 
-Na aba **Configurações**, escolha o modelo e o idioma. Se a fala estiver em português, selecione **Português (Brasil)**. A detecção automática também está disponível. A opção de tradução gera texto em inglês e requer um modelo multilíngue com suporte a tradução, como `small` ou `medium`.
+## Transcrever um arquivo
+
+Pressione **Ctrl+O**, use **Adicionar** ou solte um ou mais arquivos em qualquer ponto da janela. Cada arquivo aparece no topo da biblioteca, em **Em andamento**. Um traço amarelo avança sob o nome conforme o progresso. O texto surge à direita enquanto a transcrição acontece. Com **Separar as vozes** ligado, as falas aparecem depois da separação.
+
+Os arquivos são processados um por vez e conservam os ajustes de quando foram adicionados. O cancelamento espera a etapa atual terminar. Se um arquivo falhar, a sessão mostra o motivo e o botão **Tentar de novo**.
+
+Em **Ajustes**, comece por estes campos:
 
 | Ajuste | Quando usar |
 | --- | --- |
-| CPU, int8, lote 1 | Primeiro teste ou pouca memória disponível |
-| CUDA, precisão automática | Ambiente com GPU NVIDIA e bibliotecas compatíveis |
-| Detecção de voz | Ignorar silêncios prolongados |
-| Normalizar volume | Gravações de volume baixo ou irregular, com uma etapa extra no FFmpeg |
-| Marcas por palavra | Análise detalhada no JSON |
-| Diarização | Identificar falantes por rótulos anônimos, com o complemento instalado |
+| Idioma do áudio | Escolha o idioma se souber. A detecção automática também funciona |
+| Modelo | **Turbo** é o padrão. Prefira **Small** em computadores sem placa NVIDIA |
+| Separar as vozes | Marca quem fala com rótulos anônimos. Requer o [complemento de diarização](docs/setup.md#recursos-opcionais) |
+| Aparência | Clara, escura ou igual ao sistema |
 
-Pressione **Ctrl+O** ou arraste um ou mais arquivos para a tabela. Cada tarefa conserva os parâmetros selecionados quando entrou na fila. Com a diarização ativa, os trechos aparecem após a separação das vozes. Nos demais casos, aparecem conforme a transcrição avança. O cancelamento aguarda a etapa em andamento devolver o controle ao aplicativo.
+O grupo **Avançado** reúne o restante:
 
-## Salvar e compartilhar
+| Ajuste | Quando usar |
+| --- | --- |
+| Resultado | Traduzir para inglês. Requer um modelo com tradução, como **Small** ou **Medium**. O aplicativo avisa quando o modelo escolhido não traduz |
+| Processador e precisão do cálculo | Deixe no automático, exceto para resolver falta de memória |
+| Trechos por vez | Reduza para 4 ou 2 se faltar memória |
+| Alternativas avaliadas | 1 é o mais rápido, 5 é o padrão |
+| Pular os silêncios | Recomendado. Detecta onde há voz antes de transcrever |
+| Nivelar o volume | Gravações baixas ou irregulares, com uma etapa extra no FFmpeg |
+| Marcar o tempo de cada palavra | Análise detalhada na exportação em dados |
 
-Selecione uma tarefa concluída e pressione **Ctrl+E**. Marque os formatos desejados e escolha uma pasta. O programa cria uma subpasta para a transcrição. O menu de contexto também permite copiar o texto completo.
+**Restaurar padrões** volta aos valores do `.env` ou, sem ele, aos do aplicativo.
 
-**Remover da lista** retira a linha da tela. Para excluir o registro do banco, abra **Sessões**, selecione a sessão e confirme **Excluir Sessão**. A confirmação remove do histórico a transcrição original, as revisões, as palavras e as análises. Também solicita a exclusão das faixas gerenciadas pela biblioteca, inclusive as protegidas. Arquivos importados, exportações, cópias antigas do banco e registros de diagnóstico permanecem no disco.
+## Encontrar uma sessão
 
-## Consultar sessões
+A busca aceita o começo de uma palavra, várias palavras em qualquer ordem e o nome do arquivo. Acentos e maiúsculas não importam. Use **Arquivos** e **Gravações** para filtrar e **Mostrar mais** para ver sessões antigas.
 
-Pesquise uma palavra ou sequência de palavras. A busca usa o texto da transcrição. Apague a consulta e clique em **Buscar** para voltar à lista geral. Clique duas vezes em uma sessão para ler os segmentos, consultar insights ou reexportar um formato. A lista mostra até 100 sessões por consulta.
+Um clique abre a sessão. Se havia uma busca, o texto já abre na primeira ocorrência, com o trecho grifado. **Ctrl+F** procura dentro da sessão aberta.
 
 ## Revisar e ouvir
 
-1. Abra uma sessão encerrada e clique em **Revisar e ouvir**. Se pesquisou um termo, o editor procura a primeira ocorrência. Use **Próxima** para avançar.
-2. Clique no horário de início. O reprodutor acompanha a fala e permite pausar ou arrastar a posição. O botão com o nome da faixa silencia ou reativa o canal. A barra ao lado ajusta o volume ouvido. Esses controles preservam o áudio original.
-3. Dê um duplo clique no texto ou na coluna **Falante**. Confirme com Enter ou ao sair da célula. **Renomear falante** mostra quantas falas com aquele nome serão alteradas.
-4. Aguarde **Salvo** ou escolha **Salvar**. O editor agrupa mudanças próximas em uma revisão. **Concluir revisão** espera a escrita terminar. Se outra janela já tiver salvo, copie seu texto antes de descartar o rascunho e reabrir.
-5. Escolha uma versão e use **Comparar**. As linhas com sinal de menos pertencem à versão selecionada. As linhas com sinal de mais pertencem à atual. **Restaurar** cria uma nova versão quando o conteúdo muda.
+1. Clique no horário de uma fala para ouvi-la. A fala que está tocando fica grifada. **Espaço** pausa e continua. O botão de volume ajusta ou silencia cada faixa sem alterar a gravação.
+2. Dê um duplo clique no texto ou no nome para corrigir. **Enter** confirma e **Esc** desfaz.
+3. Em **Mais**, use **Nomear falante** para dar nome a quem fala. O diálogo mostra quantas falas serão alteradas.
+4. O salvamento é automático. Trocar de sessão ou fechar o aplicativo espera a escrita terminar. **Ctrl+S** salva na hora. Se não for possível salvar, você escolhe entre continuar editando e descartar.
+5. **Versões** mostra o que mudou em cada salvamento e permite voltar a qualquer uma, inclusive à original. Voltar cria uma nova versão.
 
-O original é a versão zero. O limite inicial é de 20 revisões adicionais. Mude-o em **Configurações → Gravações e revisões**. O próximo salvamento com mudanças aplica o limite a essa sessão. A busca consulta a versão atual. Os horários dos segmentos são preservados. Se você mudar o texto de um segmento, o JSON omite as marcas individuais das palavras desse trecho até a restauração do texto original.
+O limite inicial é de 20 versões além da original. Mude-o em **Ajustes**, no grupo **Gravações e revisões**. O próximo salvamento com mudanças aplica o limite à sessão. Se você mudar o texto de uma fala, a exportação em dados omite as marcas das palavras desse trecho até a volta do texto original.
 
-Para arquivos importados, o reprodutor abre a mídia no caminho de origem. Se ela foi movida, ainda é possível corrigir, copiar e exportar o texto. Cada exportação já salva é independente.
+Para arquivos importados, o áudio é lido do local de origem. Se o arquivo foi movido, ainda é possível corrigir, copiar e exportar o texto.
 
-## Gravar em tempo real
+Sessões transcritas até a versão 0.2.0 podem ter falas longas, de quase 30 segundos. Use **Mais** e **Transcrever de novo** para obter frases curtas. A sessão antiga continua na biblioteca com suas revisões.
 
-Escolha a fonte e o perfil em **Tempo Real**. Para um primeiro teste local, use o microfone e o perfil **Economy**. Clique em **Iniciar Captura**, fale e depois clique em **Parar Captura**. A sessão pode ser exportada pela própria aba ou pelo histórico. O tempo de resposta depende do modelo e do hardware. Janelas de áudio sobrepostas podem gerar repetições.
+## Exportar
 
-Só grave conversas que você tenha autorização para registrar. O perfil **Ultra Realtime** envia áudio ao Deepgram. Antes de ativá-lo, leia os [requisitos de configuração](docs/setup.md#recursos-opcionais).
+Abra a sessão e use **Exportar** ou **Ctrl+E**. Marque um ou mais formatos e confira a pasta. O diálogo lembra a última escolha enquanto o aplicativo estiver aberto e pergunta antes de substituir um arquivo. Para copiar o texto inteiro, use **Mais** e **Copiar texto**.
 
-### Duas fontes
+## Gravar uma conversa
 
-Com o extra `loopback`, selecione **Microfone + sistema** em um perfil local. Escolha o microfone e confira a saída padrão do computador. Use fones para reduzir o eco. **Testar níveis por 3 s** mede os picos localmente e descarta as amostras. Se uma fonte não abrir, confira as permissões ou escolha só a outra fonte.
+1. Escolha **Microfone**, **Som do computador** ou **Os dois**. As duas últimas opções requerem o extra `loopback`.
+2. Marque **Guardar também o áudio** se quiser ouvir depois. Sem isso, só o texto é salvo. A opção volta desmarcada na próxima gravação.
+3. Clique em **Começar** e espere o fim da preparação. O primeiro uso de um modelo inclui o download dele.
+4. O texto em cinza é provisório. Ele fica definitivo quando há uma pausa na fala. Se todos falam o mesmo idioma, escolha-o em **Mais opções** para um resultado melhor.
+5. Ao terminar, clique em **Parar** e aguarde as últimas falas. A sessão abre na biblioteca.
 
-A captura transcreve uma mistura. Todos os sons remotos ficam na mesma faixa, incluindo alertas do sistema. Para guardar o áudio, marque **Salvar áudio desta sessão na biblioteca local** e confirme ao iniciar. A opção volta a ficar desmarcada para a próxima sessão. Sem ela, a transcrição e os metadados permanecem no histórico, sem arquivo de gravação.
+Só grave conversas que você tenha autorização para registrar. Em **Mais opções** ficam o [perfil](docs/hybrid-realtime.md), o microfone, o idioma e o teste de níveis, que ouve por 3 segundos e descarta as amostras. O perfil **Deepgram, na nuvem** envia o áudio para fora do computador e pede confirmação. Leia antes os [requisitos de configuração](docs/setup.md#recursos-opcionais).
 
-Ao parar ou fechar, aguarde **Finalizando**. A exportação fica disponível depois das últimas falas. Uma sessão marcada como **parcial** pode conter lacunas. Confira o áudio se houver falha de dispositivo, falta de espaço ou sobrecarga.
+Use fones ao gravar as duas fontes, para reduzir o eco. A captura transcreve uma mistura. Todos os sons remotos ficam na mesma faixa, incluindo alertas do sistema.
+
+Uma sessão marcada como **incompleta** pode ter lacunas. A mensagem informa o motivo, como queda de conexão, falha de dispositivo ou sobrecarga.
 
 ## Biblioteca de gravações
 
-Por padrão o áudio fica em `recordings` dentro do diretório de dados. Em **Configurações → Gravações e revisões**, escolha uma pasta gravável e clique em **Salvar preferências**. A mudança só vale para novas reuniões. Cada gravação fica numa pasta com data, hora e identificador próprio.
+Por padrão o áudio fica em `recordings` dentro do diretório de dados. Em **Ajustes**, no grupo **Gravações e revisões**, escolha outra pasta e clique em **Salvar**. A mudança só vale para novas gravações. Cada uma fica numa pasta com data, hora e identificador próprio.
 
 | Ação | Efeito |
 | --- | --- |
-| Somente exclusão manual | Padrão inicial. Não há vencimento. |
-| Prazo de 7, 15, 30, 60, 90 dias ou personalizado | Conta a partir do fim da captura. Revise as gravações já vencidas antes de confirmar. A limpeza roda ao aplicar, ao abrir o app e a cada hora de uso. |
-| Proteger áudio | Impede a limpeza automática daquela sessão. Retirar a proteção pode liberar a exclusão na próxima verificação. |
-| Excluir áudio | Apaga as faixas após confirmação e mantém o texto, as versões e as análises. |
-| Excluir Sessão | Remove o conteúdo da sessão, incluindo as faixas da biblioteca, após confirmação. |
+| Apagar áudio antigo: Nunca | Padrão inicial. Não há vencimento |
+| Prazo de 7 a 90 dias ou outro | Conta a partir do fim da captura. A confirmação informa quantas gravações já passaram do prazo. A limpeza roda ao salvar, ao abrir o aplicativo e a cada hora de uso |
+| Proteger áudio | Impede a limpeza automática daquela sessão. Retirar a proteção pode liberar a exclusão na próxima verificação |
+| Excluir áudio | Apaga as faixas após confirmação e mantém o texto, as versões e as análises |
+| Excluir sessão | Remove o texto, as versões, as análises e as faixas da biblioteca, inclusive as protegidas, após confirmação |
 
-Se o disco estiver desconectado, reconecte-o e clique em **Verificar pendências**. Passe o mouse sobre o contador de exclusões pendentes para ver os caminhos. Uma faixa alterada ou substituída pode exigir conferência manual. A limpeza não apaga pastas inteiras. Evite renomear os arquivos e preserve o marcador oculto `.owner`.
+As três últimas ações ficam em **Mais**, na sessão, e no botão direito da lista. Arquivos importados, exportações, cópias antigas do banco e registros de diagnóstico permanecem no disco.
 
-Se o programa fechar abruptamente, na próxima verificação ele tenta recuperar os blocos gravados, sinaliza a sessão como parcial e protege as faixas recuperadas. O áudio recuperado pode conter falas ainda não transcritas. As cópias de segurança não acompanham as exclusões posteriores. Gerencie-as separadamente.
+Se o disco das gravações estiver desconectado, reconecte-o e clique em **Verificar pendências**. Uma faixa alterada ou substituída pode exigir conferência manual. A limpeza não apaga pastas inteiras. Evite renomear os arquivos e preserve o marcador oculto `.owner`.
+
+Se o programa fechar abruptamente, a próxima abertura tenta recuperar os blocos gravados, sinaliza a sessão como incompleta e protege as faixas recuperadas. O áudio recuperado pode conter falas ainda não transcritas. Arquivos que estavam sendo transcritos aparecem como falha, com **Tentar de novo**. As cópias de segurança não acompanham as exclusões posteriores.
 
 ## Gerar insights
 
-1. Configure Ollama ou Gemini conforme o [guia de instalação](docs/setup.md).
-2. Abra uma sessão com segmentos e selecione **Insights**.
-3. Clique em **Gerar Insights**. O aplicativo divide o conteúdo em trechos, resume cada um e combina as respostas.
-4. Confira o resumo e os destaques na gravação. Os horários indicam o intervalo do trecho analisado.
-5. Copie o resultado ou exporte como Markdown ou TXT.
+1. Configure Ollama ou Gemini conforme o [guia de instalação](docs/setup.md) e escolha o modelo em **Ajustes**.
+2. Abra uma sessão e selecione **Insights**. A tela informa para onde o texto será enviado.
+3. Clique em **Gerar insights**. O aplicativo divide o conteúdo em trechos, resume cada um e combina as respostas.
+4. Confira o resumo na gravação. Um clique no horário de um destaque leva até a fala.
+5. Copie o resultado ou salve como Markdown ou TXT.
 
-Uma edição ou restauração mantém a análise anterior e mostra a versão analisada e a atual. Confira o modelo e o destino do texto antes de clicar em **Regerar**. Se a atualização falhar, a análise anterior continua disponível. Copiar ou exportar uma análise desatualizada inclui o aviso de versão.
+Uma edição mantém a análise anterior e mostra que ela está desatualizada. Use **Gerar de novo** quando quiser atualizar. Se a atualização falhar, a análise anterior continua disponível. A cópia de uma análise desatualizada inclui o aviso de versão.
 
-A geração automática, se ativada, usa o provedor selecionado ao concluir uma transcrição de arquivo. Com Gemini habilitado, isso envia o texto ao Google. Desative a opção ao trabalhar com material confidencial.
+A geração automática, se ativada, usa o modelo selecionado ao concluir cada arquivo. Com Gemini, isso envia o texto ao Google. Desative a opção ao trabalhar com material confidencial.
+
+## Atalhos
+
+| Tecla | Ação |
+| --- | --- |
+| Ctrl+O | Adicionar arquivos |
+| Ctrl+E | Exportar a sessão aberta |
+| Ctrl+F | Localizar no texto ou na biblioteca |
+| Ctrl+S | Salvar a edição |
+| Espaço | Ouvir ou pausar, fora da edição |
+| Ctrl+Q | Sair. Com transcrições em andamento, o aplicativo pede confirmação |
 
 ## Problemas comuns
 
 | Sintoma | Verificação |
 | --- | --- |
-| FFmpeg ausente | Execute `ffmpeg -version` e `ffprobe -version` no terminal em que abre o programa. Reinicie após ajustar o PATH. |
-| Modelo não inicia | Confira a conexão para o primeiro download e o espaço disponível. Tente `small` em CPU. |
-| Uso de memória alto | Reduza o lote para 1 e escolha um modelo menor. |
-| Sem falantes identificados | Confira a instalação do [complemento de diarização](docs/setup.md#recursos-opcionais) e a conexão no primeiro download. A transcrição continua mesmo se a diarização falhar. |
-| Loopback indisponível | Confira o complemento `loopback` e o monitor da saída padrão. O aplicativo interrompe a abertura se não encontrar o monitor correspondente. |
-| Microfone indisponível | Confira as permissões do sistema, o dispositivo escolhido e o PortAudio. |
-| Ollama indisponível | Verifique se o servidor está ativo e se o nome selecionado aparece em `ollama list`. |
+| Falta o FFmpeg | Instale conforme a mensagem e clique em **Verificar de novo**. Se persistir, confira o PATH com `ffmpeg -version` e reinicie |
+| Modelo não inicia | Confira a conexão para o primeiro download e o espaço disponível. Tente **Small** em CPU |
+| Uso de memória alto | Reduza **Trechos por vez** e escolha um modelo menor |
+| Sem falantes identificados | Confira a instalação do [complemento de diarização](docs/setup.md#recursos-opcionais) e a conexão no primeiro download. A transcrição continua mesmo se a separação falhar |
+| Som do computador indisponível | Confira o complemento `loopback` e a saída de áudio padrão |
+| Microfone indisponível | Confira as permissões do sistema, o dispositivo escolhido e o PortAudio |
+| Ollama indisponível | Verifique se o servidor está ativo e se o modelo selecionado aparece em `ollama list` |
 
-Pressione **Ctrl+Q** para fechar. Se houver tarefas em andamento, a interface solicitará confirmação antes de cancelá-las.
+Em **Ajustes**, o grupo **Diagnóstico** mostra a placa detectada, a pasta dos dados e o que aconteceu nesta execução. **Copiar diagnóstico** reúne essas informações. Revise nomes e caminhos antes de compartilhar.
