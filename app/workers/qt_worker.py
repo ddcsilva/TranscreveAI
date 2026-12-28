@@ -7,16 +7,28 @@ from PySide6.QtCore import QObject, QThread, Signal, Slot
 from app.core.events import JobStatus, JobStatusEvent
 from app.core.logging import get_logger
 from app.database.connection import get_connection
+from app.database.library import session_lock
 from app.database.repositories import (
     JobRepository,
     MediaRepository,
     SegmentRepository,
 )
+from app.ffmpeg import FFmpegError
 from app.transcription.pipeline import CancelledError, OfflinePipeline
 
 from .job_queue import Job, JobQueue
 
 log = get_logger(__name__)
+
+
+def describe_error(exc: BaseException) -> str:
+    """Mensagem para a pessoa. O rastro completo fica no log."""
+    text = str(exc).strip()
+    if "out of memory" in text.lower():
+        return "Memória da GPU insuficiente. Use um modelo menor, reduza o lote ou escolha CPU."
+    if isinstance(exc, FFmpegError) or type(exc) is RuntimeError:
+        return text
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
 
 
 class JobWorker(QObject):
@@ -56,8 +68,13 @@ class JobWorker(QObject):
         conn = None
         repo = None
         registered = False
+        lock = None
         try:
             conn = get_connection()
+            # A trava diferencia uma tarefa ativa de outra interrompida por queda.
+            lock = session_lock(conn, job.id)
+            if lock is None:
+                raise RuntimeError("Biblioteca em uso ou sem permissão de escrita.")
             repo = JobRepository(conn)
             media = MediaRepository(conn)
             media_id = media.ensure_path(str(job.media_path))
@@ -83,7 +100,7 @@ class JobWorker(QObject):
             if isinstance(exc, CancelledError):
                 status, error = JobStatus.CANCELLED, None
             else:
-                status, error = JobStatus.FAILED, f"{type(exc).__name__}: {exc}"
+                status, error = JobStatus.FAILED, describe_error(exc)
                 log.exception("job_failed", job_id=job.id)
             if registered and repo:
                 try:
@@ -92,6 +109,8 @@ class JobWorker(QObject):
                     log.exception("job_status_failed", job_id=job.id)
             self._emit_status(job, status, error=error)
         finally:
+            if lock is not None:
+                lock.unlock()
             if conn is not None:
                 conn.close()
 

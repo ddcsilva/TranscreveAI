@@ -28,7 +28,7 @@ def test_manager_offline_safe_returns_local_even_with_key():
 def test_manager_ultra_realtime_blocked_when_cloud_disabled():
     """Manager rejeita perfil cloud quando allow_cloud=False nas settings globais."""
     mgr = ProviderManager(_settings(deepgram_api_key="fake", allow_cloud=False))
-    with pytest.raises(ProviderError, match="allow_cloud"):
+    with pytest.raises(ProviderError, match="TRANSCREVEAI_ALLOW_CLOUD"):
         mgr.build_realtime(Profile.ULTRA_REALTIME, "sid", lambda e: None)
 
 

@@ -56,3 +56,14 @@ def test_closed_queue_and_duplicate_ids():
     assert q.pop() is None
     with pytest.raises(RuntimeError):
         q.submit("c.wav", params)
+
+
+def test_discard_only_removes_what_has_not_started(tmp_path: Path) -> None:
+    q = JobQueue()
+    p = TranscriptionParams(model="small", device="cpu", compute_type="int8")
+    running, waiting = (q.submit(tmp_path / name, p) for name in ("a.wav", "b.wav"))
+    assert q.pop(timeout=0).id == running.id
+    assert not q.discard(running.id) and not running.is_cancelled()
+    assert q.discard(waiting.id) and waiting.is_cancelled()
+    assert not q.discard(waiting.id)
+    assert q.pop(timeout=0) is None and q.get(waiting.id) is None

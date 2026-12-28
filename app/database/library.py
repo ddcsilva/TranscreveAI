@@ -183,8 +183,25 @@ def session_lock(conn, sid):
     return None
 
 
+INTERRUPTED = "Interrompida: o aplicativo foi encerrado antes do fim."
+
+
 def recover_interrupted(conn):
     """Uma sessão ativa em outra instância nunca deve ser finalizada pela limpeza."""
+    for row in conn.execute(
+        "SELECT id FROM transcription_jobs WHERE status IN ('pending','running')"
+    ).fetchall():
+        lock = session_lock(conn, row["id"])
+        if lock is None:
+            continue
+        try:
+            conn.execute(
+                """UPDATE transcription_jobs SET status='failed',error=?,finished_at=?
+                WHERE id=? AND status IN ('pending','running')""",
+                (INTERRUPTED, datetime.now(UTC).isoformat(), row["id"]),
+            )
+        finally:
+            lock.unlock()
     rows = conn.execute("""SELECT id FROM realtime_sessions WHERE status='running'
         OR id IN (SELECT session_id FROM recording_tracks WHERE state='writing')""").fetchall()
     for row in rows:

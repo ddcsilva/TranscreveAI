@@ -77,7 +77,8 @@ def _parse_highlights(response: str, chunk: SemanticChunk) -> list[Highlight]:
             Highlight(
                 content=content,
                 start_seconds=chunk.start_seconds,
-                end_seconds=chunk.end_seconds,
+                # O banco exige um intervalo positivo.
+                end_seconds=max(chunk.end_seconds, chunk.start_seconds + 0.001),
                 importance=importance,
             )
         )

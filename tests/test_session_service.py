@@ -383,3 +383,117 @@ def test_only_current_finals_are_searchable(populated_db):
         assert svc.build_result(*key).speakers == ["Alex"]
         assert not svc.list_sessions(search="última")
         assert svc.list_sessions(search="revisada")
+
+
+# ── Busca, ordem e erros ──────────────────────────────────────────────────────
+
+
+def _add_job(conn, name, path, texts=(), started=None):
+    from app.transcription.schemas import (
+        MediaInfo,
+        Segment,
+        TranscriptionParams,
+        TranscriptionResult,
+    )
+
+    media = MediaInfo(path=path)
+    params = TranscriptionParams()
+    JobRepository(conn).create(name, MediaRepository(conn).upsert(media), params)
+    segments = [Segment(index=i, start=i, end=i + 1, text=t) for i, t in enumerate(texts)]
+    SegmentRepository(conn).save_result(
+        name, TranscriptionResult(media=media, params=params, segments=segments)
+    )
+    if started:
+        conn.execute("UPDATE transcription_jobs SET created_at=? WHERE id=?", (started, name))
+
+
+@pytest.mark.parametrize(
+    "query,found",
+    [
+        ("organi", True),
+        ("semana organizar", True),
+        ("cliente semana", True),
+        ("planejamento", True),
+        ("REUNIAO", True),
+        ("reunião cliente", True),
+        ('"organizar a semana"', True),
+        ('"semana organizar"', False),
+        ("organizar inexistente", False),
+        ("pasta", False),
+        ("100%", False),
+    ],
+)
+def test_search_by_prefix_any_order_and_file_name(tmp_db_path, query, found):
+    conn = get_connection(tmp_db_path)
+    _add_job(
+        conn,
+        "a",
+        "/pasta/Reunião de planejamento.mp4",
+        ["vamos organizar a semana", "falar com o cliente"],
+    )
+    assert bool(SessionService(tmp_db_path).list_sessions(search=query)) is found
+
+
+def test_order_uses_real_time_across_date_formats(tmp_db_path):
+    conn = get_connection(tmp_db_path)
+    _add_job(conn, "cedo", "/a.wav")
+    conn.execute("UPDATE transcription_jobs SET started_at='2026-12-27T08:00:00+00:00'")
+    _add_job(conn, "tarde", "/b.wav", started="2026-12-27 20:00:00")
+    rows = SessionService(tmp_db_path).list_sessions()
+    assert [r.source_id for r in rows] == ["tarde", "cedo"]
+
+
+def test_database_error_is_not_an_empty_history(populated_db):
+    import sqlite3
+
+    service = SessionService(populated_db)
+    service._conn.execute("DROP TABLE review_fts")
+    with pytest.raises(sqlite3.Error):
+        service.list_sessions(search="mundo")
+
+
+@pytest.mark.asyncio
+async def test_insights_progress_only_moves_forward(populated_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.core import config
+    from app.workers.semantic_worker import SemanticWorker
+
+    settings = config.Settings(_env_file=None, data_dir=populated_db.parent)
+    monkeypatch.setattr(config, "_settings", settings)
+    monkeypatch.setattr(config.Settings, "database_path", property(lambda self: populated_db))
+    llm = AsyncMock()
+    llm.chat.side_effect = ["a", "b", "[]", "[]"]
+    monkeypatch.setattr("app.llm.factory.create_llm_provider", lambda _: llm)
+    worker = SemanticWorker()
+    seen = []
+    worker.insight_progress.connect(lambda ev: seen.append(ev.progress))
+    try:
+        await worker._run_pipeline("job-svc-001", "batch")
+    finally:
+        worker.stop()
+    assert seen == sorted(seen) and seen[-1] < 1
+
+
+@pytest.mark.asyncio
+async def test_missing_ollama_model_explains_how_to_install(populated_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.core import config
+    from app.workers.semantic_worker import SemanticWorker
+
+    settings = config.Settings(_env_file=None, data_dir=populated_db.parent)
+    monkeypatch.setattr(config, "_settings", settings)
+    monkeypatch.setattr(config.Settings, "database_path", property(lambda self: populated_db))
+    llm = AsyncMock()
+    llm.model_available.return_value = False
+    monkeypatch.setattr("app.llm.factory.create_llm_provider", lambda _: llm)
+    worker = SemanticWorker()
+    errors = []
+    worker.insights_error.connect(lambda *args: errors.append(args[1]))
+    try:
+        await worker._run_pipeline("job-svc-001", "batch")
+    finally:
+        worker.stop()
+    assert "ollama pull qwen3:14b" in errors[0]
+    llm.chat.assert_not_called()

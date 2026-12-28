@@ -81,3 +81,10 @@ def test_unknown_format_does_not_write(sample_result, tmp_path):
     with pytest.raises(ValueError):
         export(sample_result, "../x", tmp_path / "nome")
     assert not list(tmp_path.iterdir())
+
+
+def test_srt_keeps_plain_characters(sample_result, tmp_path):
+    """Reprodutores mostram as entidades HTML do SRT como texto literal."""
+    sample_result.segments[0].text = "P&D <ok> --> fim"
+    text = export(sample_result, "srt", tmp_path / "a").read_text(encoding="utf-8")
+    assert "P&D <ok> -> fim" in text

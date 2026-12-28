@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import queue
 import threading
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -25,6 +26,7 @@ from app.providers.base import (
 log = get_logger(__name__)
 
 SAMPLE_RATE = 16000
+CONNECT_TIMEOUT_SEC = 12
 
 
 class DeepgramRealtimeProvider(RealtimeProvider):
@@ -59,13 +61,17 @@ class DeepgramRealtimeProvider(RealtimeProvider):
         self._next_index = 0
         self._partial_index: int | None = None
         self._stop_event = threading.Event()
+        self._connected = threading.Event()  # conexão aberta ou recusada
+        self._ended = False
+        self.partial = False
+        self.error = ""
 
     # ---- API publica ----
     def start(self) -> None:
         if self._client_factory is None and not self._api_key:
             raise ProviderError(
-                "DEEPGRAM_API_KEY ausente. Configure no .env (DEEPGRAM_API_KEY=...) "
-                "ou nas variaveis de ambiente para usar o perfil Ultra Realtime."
+                "Falta a chave do Deepgram. Defina DEEPGRAM_API_KEY no arquivo .env "
+                "para usar este perfil."
             )
         if self._client_factory is None:
             try:
@@ -75,14 +81,21 @@ class DeepgramRealtimeProvider(RealtimeProvider):
                     'Pacote deepgram-sdk nao instalado. Rode: pip install -e ".[cloud]"'
                 ) from e
         self._stop_event.clear()
+        self._connected.clear()
+        self._ended = False
         self._loop_thread = threading.Thread(
             target=self._run_loop, name="DeepgramLoop", daemon=True
         )
         self._loop_thread.start()
+        if not self._connected.wait(CONNECT_TIMEOUT_SEC):
+            self._fail("O Deepgram não respondeu. Verifique a conexão.")
+        if self._ended or not self._connected.is_set():
+            self.stop()
+            raise ProviderError(self.error)
         log.info("deepgram_provider_started", model=self._model, lang=self._language)
 
     def feed_audio(self, samples: np.ndarray) -> None:
-        if samples.size == 0:
+        if samples.size == 0 or self._ended:
             return
         # linear16 PCM mono 16kHz
         clipped = np.clip(samples, -1.0, 1.0)
@@ -98,6 +111,10 @@ class DeepgramRealtimeProvider(RealtimeProvider):
         log.info("deepgram_provider_stopped")
 
     # ---- internals ----
+    def _fail(self, message: str) -> None:
+        self.partial = True
+        self.error = self.error or message
+
     def _run_loop(self) -> None:
         loop = asyncio.new_event_loop()
         self._loop = loop
@@ -106,7 +123,10 @@ class DeepgramRealtimeProvider(RealtimeProvider):
             loop.run_until_complete(self._stream())
         except Exception as e:  # noqa: BLE001
             log.error("deepgram_stream_failed", error=type(e).__name__)
+            self._fail("Não foi possível usar o Deepgram. Verifique a chave e a conexão.")
         finally:
+            self._ended = True
+            self._connected.set()
             loop.close()
             self._loop = None
 
@@ -128,6 +148,7 @@ class DeepgramRealtimeProvider(RealtimeProvider):
             )
 
         async with connection_ctx as connection:
+            self._connected.set()
             recv_task = asyncio.create_task(self._receive(connection))
             send_task = asyncio.create_task(self._send(connection))
             await asyncio.gather(recv_task, send_task, return_exceptions=True)
@@ -135,7 +156,13 @@ class DeepgramRealtimeProvider(RealtimeProvider):
     async def _send(self, connection: Any) -> None:
         loop = asyncio.get_running_loop()
         while True:
-            chunk = await loop.run_in_executor(None, self._audio_q.get)
+            try:
+                chunk = await loop.run_in_executor(None, partial(self._audio_q.get, timeout=0.5))
+            except queue.Empty:
+                # Sem prazo, esta espera manteria o processo aberto após uma queda.
+                if self.partial:
+                    break
+                continue
             if chunk is None:
                 break
             try:
@@ -145,6 +172,7 @@ class DeepgramRealtimeProvider(RealtimeProvider):
                 await connection.send(chunk)
             except Exception as e:  # noqa: BLE001
                 log.warning("deepgram_send_error", error=type(e).__name__)
+                self._fail("A conexão com o Deepgram caiu.")
                 break
         # SDK v7: send_close_stream() sinaliza fim do stream; fallback para testes.
         try:
@@ -158,8 +186,15 @@ class DeepgramRealtimeProvider(RealtimeProvider):
             log.warning("deepgram_close_failed")
 
     async def _receive(self, connection: Any) -> None:
-        async for message in connection:
-            self._handle_message(message)
+        try:
+            async for message in connection:
+                self._handle_message(message)
+        except Exception as e:  # noqa: BLE001
+            log.warning("deepgram_receive_error", error=type(e).__name__)
+            self._fail("A conexão com o Deepgram caiu.")
+        else:
+            if not self._stop_event.is_set():
+                self._fail("O Deepgram encerrou a conexão.")
 
     @staticmethod
     def _attr(obj: Any, key: str, default: Any = None) -> Any:

@@ -83,3 +83,36 @@ def test_deepgram_requires_key_when_no_factory():
     )
     with pytest.raises(ProviderError):
         prov.start()
+
+
+def test_deepgram_refused_connection_stops_the_start():
+    import pytest
+
+    from app.providers.base import ProviderError
+
+    def refuse():
+        raise OSError("401")
+
+    prov = DeepgramRealtimeProvider("s", lambda _: None, api_key="x", client_factory=refuse)
+    with pytest.raises(ProviderError, match="Deepgram"):
+        prov.start()
+    assert prov.partial
+
+
+def test_deepgram_lost_connection_marks_session_partial():
+    import time
+
+    class Dropped(_FakeConnection):
+        async def _iter(self):
+            raise ConnectionError("caiu")
+            yield
+
+    prov = DeepgramRealtimeProvider(
+        "s", lambda _: None, api_key="x", client_factory=lambda: Dropped([])
+    )
+    prov.start()
+    deadline = time.monotonic() + 3
+    while not prov.partial and time.monotonic() < deadline:
+        time.sleep(0.01)
+    prov.stop()
+    assert prov.partial and "Deepgram" in prov.error

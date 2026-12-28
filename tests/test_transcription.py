@@ -9,6 +9,7 @@ import pytest
 
 from app.transcription.engine import (
     _DEFAULT_VAD_PARAMS,
+    TranscriptionEngine,
     _resolve_compute_type,
     _resolve_device,
 )
@@ -430,3 +431,49 @@ def test_speaker_by_total_overlap():
     assert _assign_speaker(0, 7, turns) == "A"
     assert _assign_speaker(2, 6, turns) == "B"
     assert _assign_speaker(7, 8, turns) is None
+
+
+# ---------------------------------------------------------------------------
+# Frases em lote, memória da GPU e mensagens de erro
+# ---------------------------------------------------------------------------
+
+
+def test_batched_mode_asks_for_sentence_timestamps(monkeypatch) -> None:
+    """Sem marcas de tempo, o lote devolve blocos de até 30 s em vez de frases."""
+    import faster_whisper
+
+    batched = MagicMock()
+    batched.return_value.transcribe.return_value = (iter(()), MagicMock(duration=0.0))
+    monkeypatch.setattr(faster_whisper, "BatchedInferencePipeline", batched)
+    engine = TranscriptionEngine(TranscriptionParams(device="cpu", batch_size=8))
+    monkeypatch.setattr(engine, "_load_model", MagicMock())
+    engine.transcribe(Path("fala.wav"))
+    assert batched.return_value.transcribe.call_args.kwargs["without_timestamps"] is False
+
+
+def test_gpu_out_of_memory_frees_cache_before_using_cpu() -> None:
+    manager = ModelManager()
+    old, new = MagicMock(), MagicMock()
+    with (
+        patch("app.transcription.model_manager.load_cublas"),
+        patch(
+            "faster_whisper.WhisperModel",
+            side_effect=[old, RuntimeError("CUDA out of memory"), new],
+        ),
+    ):
+        manager.get("turbo", "cuda", "float16")
+        assert manager.get("large-v3", "cuda", "float16") is new
+    assert old not in manager._cache.values()
+
+
+def test_gpu_out_of_memory_does_not_retry_on_every_chunk() -> None:
+    manager = ModelManager()
+    cpu = MagicMock()
+    oom = RuntimeError("CUDA out of memory")
+    with (
+        patch("app.transcription.model_manager.load_cublas"),
+        patch("faster_whisper.WhisperModel", side_effect=[oom, oom, cpu]) as cls,
+    ):
+        for _ in range(3):
+            assert manager.get("large-v3", "cuda", "float16") is cpu
+    assert cls.call_count == 3

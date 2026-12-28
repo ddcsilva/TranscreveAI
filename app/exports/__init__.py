@@ -36,7 +36,9 @@ def _render(result: TranscriptionResult, fmt: str) -> str:
     for number, seg in enumerate(segments, 1):
         start = max(0, seg.start)
         end = max(start + 0.001, seg.end)
-        text = escape(" ".join(_line(seg).splitlines()), quote=False)
+        text = " ".join(_line(seg).splitlines())
+        # O WebVTT define entidades. No SRT elas aparecem literalmente no vídeo.
+        text = escape(text, quote=False) if fmt == "vtt" else text.replace("-->", "->")
         cues.append(f"{number}\n{timestamp(start)} --> {timestamp(end)}\n{text}\n\n")
     return "".join(cues)
 

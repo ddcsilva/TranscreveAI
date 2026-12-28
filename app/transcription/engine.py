@@ -68,6 +68,10 @@ class TranscriptionEngine:
         self._device = _resolve_device(params.device)
         self._compute_type = _resolve_compute_type(self._device, params.compute_type)
 
+    def load(self) -> None:
+        """Baixa e carrega o modelo antes de haver áudio na fila."""
+        self._load_model()
+
     def _load_model(self) -> Any:
         return get_model_manager().get(self.params.model, self._device, self._compute_type)
 
@@ -131,6 +135,8 @@ class TranscriptionEngine:
                     batch_size=self.params.batch_size,
                     vad_filter=vad_filter,
                     vad_parameters=vad_parameters,
+                    # O padrão do lote omite as marcas e devolve blocos de até 30 s.
+                    without_timestamps=False,
                     **common_kwargs,
                 )
             except (ImportError, TypeError) as e:

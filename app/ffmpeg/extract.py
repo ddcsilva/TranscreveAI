@@ -38,7 +38,7 @@ def extract_to_wav(
     inp = Path(input_path)
     out = Path(output_path)
     if not inp.is_file():
-        raise FFmpegError(f"Arquivo de entrada nao existe: {inp}")
+        raise FFmpegError(f"Arquivo não encontrado: {inp}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     ffmpeg = _require("ffmpeg")
@@ -54,6 +54,9 @@ def extract_to_wav(
         ffmpeg,
         "-y" if overwrite else "-n",
         "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
         "-protocol_whitelist",
         "file",
         "-i",
@@ -77,9 +80,10 @@ def extract_to_wav(
         )
     except subprocess.TimeoutExpired as e:
         raise FFmpegError(
-            f"ffmpeg excedeu timeout de {timeout_sec}s na extracao de '{inp.name}'"
+            f"A extração do áudio de {inp.name} passou de {timeout_sec // 60} minutos."
         ) from e
     except subprocess.CalledProcessError as e:
-        raise FFmpegError(f"ffmpeg falhou na extracao: {e.stderr[:500]}") from e
+        detail = (e.stderr or "").strip()[-300:]
+        raise FFmpegError(f"Não foi possível extrair o áudio. {detail}") from e
     log.info("ffmpeg_extract_done", output=str(out))
     return out

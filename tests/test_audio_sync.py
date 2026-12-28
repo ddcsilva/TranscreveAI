@@ -82,6 +82,8 @@ def test_delayed_tail_saved_once_without_recording(monkeypatch, tmp_db_path, tmp
             TranscriptionParams(), events.append, source="mix", repository=RealtimeRepository(conn)
         )
         pipeline.provider._engine_factory = lambda _: SimpleNamespace(transcribe=transcribe)
+        # O sinal do teste não é voz, e o detector real o descartaria.
+        pipeline.provider._find_speech = lambda audio: [(0, len(audio))]
         for capture in (MicrophoneCapture, LoopbackCapture):
             monkeypatch.setattr(
                 capture, "start", lambda self: self._on_audio(np.ones(1600, dtype=np.float32))

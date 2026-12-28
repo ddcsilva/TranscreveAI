@@ -51,3 +51,29 @@ def test_loudnorm_preserves_non_silent_signal(tmp_path):
     assert decoded.shape == signal.shape
     assert np.corrcoef(signal, decoded)[0, 1] > 0.99
     assert 0.08 < np.max(abs(decoded)) < 1
+
+
+def test_media_without_audio_has_a_clear_message(tmp_path):
+    import subprocess
+
+    from app.ffmpeg import FFmpegError
+
+    video = tmp_path / "mudo.mp4"
+    subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=16x16:d=1", video],
+        check=True,
+        timeout=15,
+    )
+    with pytest.raises(FFmpegError, match="não tem faixa de áudio"):
+        probe(video)
+
+
+def test_extraction_error_skips_ffmpeg_banner(tmp_path):
+    from app.ffmpeg import FFmpegError
+    from app.ffmpeg.extract import extract_to_wav
+
+    broken = tmp_path / "quebrado.mp3"
+    broken.write_bytes(b"isto nao e audio" * 50)
+    with pytest.raises(FFmpegError) as error:
+        extract_to_wav(broken, tmp_path / "out.wav")
+    assert "configuration:" not in str(error.value)

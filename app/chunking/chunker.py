@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import groupby
 
-from app.transcription.schemas import TranscriptionResult
+from app.transcription.schemas import Segment, TranscriptionResult
 
 
 @dataclass
@@ -41,6 +42,15 @@ class SemanticChunk:
 def _estimate_tokens(text: str) -> int:
     """Estimativa simples: ~4 caracteres por token. Mínimo 1."""
     return max(1, len(text) // 4)
+
+
+def _with_speakers(segments: list[Segment]) -> str:
+    """Nomeia cada troca de voz para que o resumo saiba quem disse o quê."""
+    lines: list[str] = []
+    for speaker, group in groupby(segments, key=lambda s: s.speaker):
+        text = " ".join(s.text.strip() for s in group)
+        lines.append(f"{speaker}: {text}" if speaker else text)
+    return "\n".join(lines)
 
 
 class SemanticChunker:
@@ -122,7 +132,7 @@ class SemanticChunker:
 
             # Constrói o chunk com segmentos [i, j)
             chunk_segs = segments[i:j]
-            text = " ".join(s.text.strip() for s in chunk_segs)
+            text = _with_speakers(chunk_segs)
             chunks.append(
                 SemanticChunk(
                     chunk_id=f"chunk_{session_id}_{chunk_idx:03d}",

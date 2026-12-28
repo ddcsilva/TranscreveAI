@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -37,6 +39,7 @@ class SessionRow(BaseModel):
     started_at: str | None
     finished_at: str | None
     status: str
+    error: str | None = None
 
 
 class SegmentSummary(BaseModel):
@@ -59,10 +62,33 @@ class SessionDetail(BaseModel):
 # ── Helpers SQL ───────────────────────────────────────────────────────────────
 
 
-def _fts_term(search: str) -> str:
-    """Sanitiza termo de busca para FTS5 MATCH (phrase search segura)."""
-    clean = search.replace('"', "").strip()
-    return f'"{clean}"' if clean else ""
+_MAX_TERMS = 8
+
+
+def fold(text: str) -> str:
+    """Minúsculas sem acento, como o índice de texto do SQLite."""
+    if text.isascii():
+        return text.lower()
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in decomposed if not unicodedata.combining(c))
+
+
+def _search_terms(search: str) -> list[tuple[str, str]]:
+    """Separa a consulta em pares (expressão FTS5, texto para o nome do arquivo).
+
+    Cada palavra vale também como começo de palavra. Aspas procuram a sequência exata.
+    """
+    terms = []
+    for phrase, loose in re.findall(r'"([^"]+)"|([^\s"]+)', search):
+        words = re.findall(r"[^\W_]+", phrase or loose)
+        if words:
+            text = " ".join(words)
+            terms.append((f'"{text}"' + ("" if phrase else "*"), fold(phrase or loose)))
+    return terms[:_MAX_TERMS]
+
+
+def _file_name(path: str) -> str:
+    return fold(Path(path).name)
 
 
 _SELECT_BATCH = """\
@@ -75,7 +101,8 @@ SELECT
     m.duration_sec,
     COALESCE(j.started_at, j.created_at) AS started_at,
     j.finished_at,
-    j.status
+    j.status,
+    j.error
 FROM transcription_jobs j
 JOIN media_files m ON j.media_file_id = m.id
 """
@@ -96,21 +123,21 @@ SELECT
     END          AS duration_sec,
     s.started_at,
     s.finished_at,
-    s.status
+    s.status,
+    NULL         AS error
 FROM realtime_sessions s
 """
 
-_WHERE_BATCH_FTS = """
-WHERE j.id IN (
+# Um termo por condição: as palavras podem estar em falas diferentes da mesma sessão.
+_BATCH_MATCH = """(instr(file_name(m.path), ?) > 0 OR j.id IN (
     SELECT seg.job_id FROM segments seg
     WHERE seg.id IN (SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?)
     AND NOT EXISTS(SELECT 1 FROM review_versions v WHERE v.source_type='batch' AND v.source_id=seg.job_id)
     UNION SELECT source_id FROM review_fts WHERE source_type='batch' AND review_fts MATCH ?
-)
+))
 """
 
-_WHERE_RT_FTS = """
-WHERE s.id IN (
+_RT_MATCH = """s.id IN (
     SELECT ev.session_id FROM realtime_events ev
     WHERE ev.id IN (SELECT rowid FROM realtime_events_fts WHERE realtime_events_fts MATCH ?)
     AND ev.is_final=1 AND ev.id=(
@@ -121,7 +148,8 @@ WHERE s.id IN (
 )
 """
 
-_ORDER_LIMIT = "ORDER BY started_at DESC LIMIT ? OFFSET ?"
+# Há datas ISO com fuso e datas do SQLite sem ele. Como texto, a ordem sairia errada.
+_ORDER_LIMIT = "ORDER BY julianday(started_at) DESC, started_at DESC LIMIT ? OFFSET ?"
 
 
 # ── Serviço ───────────────────────────────────────────────────────────────────
@@ -136,6 +164,7 @@ class SessionService:
 
     def __init__(self, db_path: Path | None = None) -> None:
         self._conn: sqlite3.Connection = get_connection(db_path)
+        self._conn.create_function("file_name", 1, _file_name, deterministic=True)
 
     # ── API pública ───────────────────────────────────────────────────────
 
@@ -145,19 +174,17 @@ class SessionService:
         limit: int = 100,
         offset: int = 0,
         search: str | None = None,
+        kind: str | None = None,
     ) -> list[SessionRow]:
+        """*kind* limita a ``batch`` (arquivos) ou ``realtime`` (gravações)."""
         log.debug(
             "session_service.list_sessions",
             has_search=bool(search),
             limit=limit,
             offset=offset,
         )
-        try:
-            rows = self._query_sessions(search=search, limit=limit, offset=offset)
-            return [SessionRow(**dict(r)) for r in rows]
-        except sqlite3.Error:
-            log.exception("session_service.list_sessions.error")
-            return []
+        rows = self._query_sessions(search=search, limit=limit, offset=offset, kind=kind)
+        return [SessionRow(**dict(r)) for r in rows]
 
     def get_session_detail(
         self, source_type: str, source_id: str, revision: int | None = None
@@ -305,28 +332,23 @@ class SessionService:
         search: str | None,
         limit: int,
         offset: int,
+        kind: str | None = None,
     ) -> list[sqlite3.Row]:
-        if search:
-            term = _fts_term(search)
-            if not term:
-                search = None
-
-        if search:
-            term = _fts_term(search)
-            sql = (
-                _SELECT_BATCH
-                + _WHERE_BATCH_FTS
-                + "UNION ALL\n"
-                + _SELECT_REALTIME
-                + _WHERE_RT_FTS
-                + _ORDER_LIMIT
-            )
-            params: tuple = (term, term, term, term, limit, offset)
-        else:
-            sql = _SELECT_BATCH + "UNION ALL\n" + _SELECT_REALTIME + _ORDER_LIMIT
-            params = (limit, offset)
-
-        return self._conn.execute(sql, params).fetchall()
+        terms = _search_terms(search or "")
+        queries: list[str] = []
+        params: list[str | int] = []
+        if kind != "realtime":
+            where = " AND ".join([_BATCH_MATCH] * len(terms))
+            queries.append(_SELECT_BATCH + (f"WHERE {where}" if terms else ""))
+            for match, name in terms:
+                params += [name, match, match]
+        if kind != "batch":
+            where = " AND ".join([_RT_MATCH] * len(terms))
+            queries.append(_SELECT_REALTIME + (f"WHERE {where}" if terms else ""))
+            for match, _ in terms:
+                params += [match, match]
+        sql = f"SELECT * FROM ({' UNION ALL '.join(queries)}) {_ORDER_LIMIT}"
+        return self._conn.execute(sql, [*params, limit, offset]).fetchall()
 
     def _get_row(self, source_type: str, source_id: str) -> SessionRow:
         if source_type not in ("batch", "realtime"):

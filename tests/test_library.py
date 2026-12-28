@@ -182,3 +182,25 @@ def test_reconnect_after_disk_disappears_during_stop(library, tmp_path, monkeypa
     recover_interrupted(library)
     assert media_paths(library, "x")["mic"].exists()
     assert tracks(library, "x")[0]["frames"] == 1600
+
+
+def test_interrupted_file_job_can_be_recovered_and_deleted(library, tmp_db_path):
+    from app.core.events import JobStatus
+    from app.database.library import recover_interrupted, session_lock
+    from app.database.repositories import JobRepository, MediaRepository
+    from app.transcription.schemas import TranscriptionParams
+
+    jobs = JobRepository(library)
+    media = MediaRepository(library).ensure_path("/m/a.wav")
+    for name in ("queda", "ativa"):
+        jobs.create(name, media, TranscriptionParams())
+        jobs.set_status(name, JobStatus.RUNNING)
+    lock = session_lock(library, "ativa")
+    try:
+        recover_interrupted(library)
+        with closing(SessionService(tmp_db_path)) as service:
+            row = service._get_row("batch", "queda")
+            assert row.status == "failed" and "interrompida" in row.error.lower()
+            assert service._get_row("batch", "ativa").status == "running"
+    finally:
+        lock.unlock()

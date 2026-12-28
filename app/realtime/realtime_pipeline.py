@@ -86,7 +86,6 @@ class RealtimePipeline:
                 on_event=self._stabilizer.handle,
                 params=params,
                 chunk_seconds=window_seconds,
-                overlap_seconds=0.3,
             )
             self._profile_cfg = None
 
@@ -115,6 +114,17 @@ class RealtimePipeline:
             or (self.router and self.router.partial)
             or any(c.error for c in self._captures)
         )
+
+    @property
+    def problem(self) -> str:
+        """Motivo de uma sessão incompleta, em linguagem para a tela."""
+        if self.router and self.router.disk_error:
+            return "A gravação parou. Verifique o disco. O reconhecimento continua."
+        if reason := getattr(self._provider, "error", ""):
+            return reason
+        if any(c.error for c in self._captures):
+            return "O dispositivo de áudio falhou ou perdeu trechos."
+        return ""
 
     def start(self) -> None:
         if self.source not in ("mic", "loopback", "mix"):

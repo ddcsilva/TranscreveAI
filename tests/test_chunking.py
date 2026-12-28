@@ -168,3 +168,23 @@ def test_invalid_params_overlap_gte_target_raises() -> None:
 
     with pytest.raises(ValueError, match="overlap_tokens"):
         SemanticChunker(target_tokens=200, max_tokens=400, overlap_tokens=300)
+
+
+def test_chunk_text_says_who_spoke() -> None:
+    from app.transcription.schemas import (
+        MediaInfo,
+        Segment,
+        TranscriptionParams,
+        TranscriptionResult,
+    )
+
+    texts = [("Ana", "Eu preparo."), ("Ana", "Até sexta."), ("Bruno", "Certo."), (None, "Fim.")]
+    segments = [
+        Segment(index=i, start=i, end=i + 1, text=t, speaker=s) for i, (s, t) in enumerate(texts)
+    ]
+    result = TranscriptionResult(
+        media=MediaInfo(path="a"), params=TranscriptionParams(), segments=segments
+    )
+    assert SemanticChunker().chunk(result, "s")[0].text == (
+        "Ana: Eu preparo. Até sexta.\nBruno: Certo.\nFim."
+    )

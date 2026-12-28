@@ -163,6 +163,17 @@ class SemanticWorker(QObject):
                     source_type,
                 )
                 return
+            model_available = getattr(llm, "model_available", None)
+            if settings.llm_provider == "ollama" and callable(model_available):
+                name = settings.ollama_model
+                if not await model_available(name):
+                    self.insights_error.emit(
+                        session_id,
+                        f"O modelo {name} não está instalado no Ollama. "
+                        f"No terminal, execute: ollama pull {name}",
+                        source_type,
+                    )
+                    return
             _progress("chunking", 0.05, "Carregando transcrição…")
             if not detail.segments:
                 self.insights_error.emit(session_id, "Sem segmentos para processar.", source_type)
@@ -198,11 +209,16 @@ class SemanticWorker(QObject):
             )
 
             # 3 ── sumarização hierárquica ───────────────────────────────────
+            def _summary_progress(ev: InsightProgressEvent) -> None:
+                # O resumo ocupa a faixa de 10% a 78%. Tópicos e destaques vêm depois.
+                if ev.stage != "done":
+                    _progress(ev.stage, 0.10 + ev.progress * 0.68, ev.message)
+
             pipeline = SummarizationPipeline(
                 llm,
                 max_concurrent=settings.ollama_max_concurrent,
                 model_name=model_name,
-                on_progress=self.insight_progress.emit,
+                on_progress=_summary_progress,
             )
             job = SemanticJob(
                 id=f"{session_id[:8]}_ui",

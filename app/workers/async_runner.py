@@ -35,7 +35,8 @@ class AsyncRunner:
 
     def submit(self, coro: Coroutine[Any, Any, T]) -> Future[T]:
         if self._loop is None:
-            raise RuntimeError("AsyncRunner nao iniciado")
+            coro.close()
+            raise RuntimeError("AsyncRunner não iniciado")
         return asyncio.run_coroutine_threadsafe(coro, self._loop)
 
     def stop(self) -> None:

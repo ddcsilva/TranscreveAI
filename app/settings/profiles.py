@@ -32,7 +32,6 @@ class ProfileConfig:
     compute_type: str  # ignorado por providers cloud
     device: Literal["cuda", "cpu", "auto"]
     chunk_seconds: float
-    overlap_seconds: float
     vad_enabled: bool
     allow_cloud: bool
     description: str
@@ -47,11 +46,10 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         compute_type="int8_float16",
         device="auto",
         chunk_seconds=2.0,
-        overlap_seconds=0.3,
         vad_enabled=True,
         allow_cloud=False,
-        label="Economy (CPU/GPU leve)",
-        description="Modelo pequeno, baixo consumo. Bom para hardware modesto.",
+        label="Leve",
+        description="Modelo pequeno e rápido. Bom para computadores sem placa de vídeo.",
     ),
     Profile.BALANCED: ProfileConfig(
         profile=Profile.BALANCED,
@@ -60,11 +58,10 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         compute_type="float16",
         device="auto",
         chunk_seconds=1.5,
-        overlap_seconds=0.3,
         vad_enabled=True,
         allow_cloud=False,
-        label="Balanced (RTX, turbo) · padrão",
-        description="Modelo multilíngue local. GPU recomendada.",
+        label="Equilibrado",
+        description="Boa precisão com pouca espera. Recomendado com placa NVIDIA.",
     ),
     Profile.ULTRA_REALTIME: ProfileConfig(
         profile=Profile.ULTRA_REALTIME,
@@ -73,11 +70,10 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         compute_type="float16",
         device="auto",
         chunk_seconds=0.25,
-        overlap_seconds=0.0,
         vad_enabled=False,  # Deepgram faz VAD interno
         allow_cloud=True,
-        label="Ultra Realtime (Deepgram cloud)",
-        description="Streaming cloud Deepgram. Requer DEEPGRAM_API_KEY e opt-in explicito.",
+        label="Deepgram, na nuvem",
+        description="O texto aparece quase na hora. O áudio é enviado ao Deepgram.",
     ),
     Profile.PREMIUM_ACCURACY: ProfileConfig(
         profile=Profile.PREMIUM_ACCURACY,
@@ -86,11 +82,10 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         compute_type="float16",
         device="auto",
         chunk_seconds=3.0,
-        overlap_seconds=0.5,
         vad_enabled=True,
         allow_cloud=False,
-        label="Premium Accuracy (large-v3 local)",
-        description="Maior precisão local com large-v3. Latência maior; usar para refinamento.",
+        label="Máxima precisão",
+        description="O modelo mais preciso. As falas demoram mais a aparecer.",
     ),
     Profile.OFFLINE_SAFE: ProfileConfig(
         profile=Profile.OFFLINE_SAFE,
@@ -99,11 +94,10 @@ _PROFILES: dict[Profile, ProfileConfig] = {
         compute_type="float16",
         device="auto",
         chunk_seconds=1.5,
-        overlap_seconds=0.3,
         vad_enabled=True,
         allow_cloud=False,
-        label="Offline Safe (nuvem bloqueada)",
-        description="Mesmo com API keys configuradas, qualquer provider cloud e bloqueado.",
+        label="Só neste computador",
+        description="Igual ao Equilibrado, com a nuvem bloqueada mesmo que haja chaves.",
     ),
 }
 

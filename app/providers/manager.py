@@ -17,7 +17,7 @@ class ProviderManager:
     """Resolve qual provider usar para uma sessao realtime.
 
     Garante:
-    - cloud bloqueado em Offline Safe mesmo com API key presente;
+    - cloud bloqueado em Só neste computador mesmo com API key presente;
     - erro acionavel quando API key falta;
     - testes podem injetar providers fake.
     """
@@ -35,17 +35,18 @@ class ProviderManager:
     ) -> tuple[RealtimeProvider, ProfileConfig]:
         cfg = get_profile(profile)
         if not cfg.allow_cloud and cfg.provider != "local":
-            raise ProviderError(
-                f"Perfil '{cfg.profile.value}' e Offline Safe — provider cloud bloqueado pelo perfil."
-            )
+            raise ProviderError(f"O perfil {cfg.label} não envia áudio para a nuvem.")
         if cfg.allow_cloud and not self._settings.allow_cloud:
             raise ProviderError(
-                f"Perfil '{cfg.profile.value}' requer acesso cloud mas allow_cloud=False nas configuracoes globais. "
-                "Defina TRANSCREVEAI_ALLOW_CLOUD=true no .env para habilitar."
+                f"O perfil {cfg.label} envia o áudio para a nuvem, que está bloqueada. "
+                "Para liberar, defina TRANSCREVEAI_ALLOW_CLOUD=true no arquivo .env."
             )
         if cfg.provider == "local":
             base = params_override or TranscriptionParams(language=self._settings.language)
-            device = resolve_device(base.device if params_override else self._settings.device)
+            device = base.device if params_override else self._settings.device
+            # A tela já envia o dispositivo resolvido. Sondar de novo travaria a janela.
+            if not params_override or device == "auto":
+                device = resolve_device(device)
             params = base.model_copy(
                 update={
                     "model": cfg.model,
@@ -61,7 +62,6 @@ class ProviderManager:
                     on_event=on_event,
                     params=params,
                     chunk_seconds=cfg.chunk_seconds,
-                    overlap_seconds=cfg.overlap_seconds,
                 ),
                 cfg,
             )

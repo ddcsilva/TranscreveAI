@@ -79,6 +79,17 @@ class JobQueue:
             job.cancel()
             return True
 
+    def discard(self, job_id: str) -> bool:
+        """Retira da fila uma tarefa que ainda não começou. Ela não chega ao histórico."""
+        with self._lock:
+            job = self._index.get(job_id)
+            if job is None or job not in self._items:
+                return False
+            job.cancel()
+            self._items.remove(job)
+            del self._index[job_id]
+            return True
+
     def close(self) -> None:
         with self._not_empty:
             self._closed = True
