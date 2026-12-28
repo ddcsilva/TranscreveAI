@@ -1,12 +1,12 @@
 # TranscreveAI
 
-[![CI](https://github.com/ddcsilva/TranscreveAI/actions/workflows/ci.yml/badge.svg)](https://github.com/ddcsilva/TranscreveAI/actions/workflows/ci.yml)
+[![CI](https://github.com/ddcsilva/transcreve-ai/actions/workflows/ci.yml/badge.svg)](https://github.com/ddcsilva/transcreve-ai/actions/workflows/ci.yml)
 [![Python 3.11 e 3.12](https://img.shields.io/badge/Python-3.11%20%7C%203.12-57606A?style=flat)](pyproject.toml)
 [![Licença MIT](https://img.shields.io/badge/Licen%C3%A7a-MIT-57606A?style=flat)](LICENSE)
 
 Transcreva uma gravação ou reunião ao vivo no seu computador. Clique no horário para ouvir o que foi dito, corrija o texto ou o nome de quem falou e exporte a transcrição ou as legendas. O TranscreveAI é um aplicativo desktop em português brasileiro que executa o **faster-whisper** localmente, sem chave de API.
 
-[Baixar v0.2.0](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0) · [Como começar](#como-começar) · [Gravar uma reunião](#gravar-uma-reunião) · [Manual de uso](MANUAL.md) · [English](README.md)
+[Baixar v0.2.0](https://github.com/ddcsilva/transcreve-ai/releases/tag/v0.2.0) · [Como começar](#como-começar) · [Gravar uma reunião](#gravar-uma-reunião) · [Manual de uso](MANUAL.md) · [English](README.md)
 
 ![Editor com busca por “material”, uma fala selecionada, controles de reprodução e a versão original disponível para restauração](docs/images/revisao.png)
 
@@ -46,22 +46,22 @@ Instale **Python 3.11 ou 3.12** com SQLite FTS5 e **FFmpeg** com `ffprobe` no `P
 
 ### Instalar a versão estável
 
-Baixe o [pacote wheel da v0.2.0](https://github.com/ddcsilva/TranscreveAI/releases/download/v0.2.0/transcreve_ai-0.2.0-py3-none-any.whl). Ative um ambiente virtual e execute estes comandos na pasta do arquivo baixado.
+Baixe o [pacote wheel da v0.2.0](https://github.com/ddcsilva/transcreve-ai/releases/download/v0.2.0/transcreve_ai-0.2.0-py3-none-any.whl). Ative um ambiente virtual e execute estes comandos na pasta do arquivo baixado.
 
 ```sh
 python -m pip install ./transcreve_ai-0.2.0-py3-none-any.whl
 transcreve-ai
 ```
 
-Para capturar o áudio do sistema, instale o pacote com `python -m pip install "./transcreve_ai-0.2.0-py3-none-any.whl[loopback]"`. A [página da versão](https://github.com/ddcsilva/TranscreveAI/releases/tag/v0.2.0) inclui as somas de verificação e o [relatório de validação](https://github.com/ddcsilva/TranscreveAI/releases/download/v0.2.0/VALIDACAO.md).
+Para capturar o áudio do sistema, instale o pacote com `python -m pip install "./transcreve_ai-0.2.0-py3-none-any.whl[loopback]"`. A [página da versão](https://github.com/ddcsilva/transcreve-ai/releases/tag/v0.2.0) inclui as somas de verificação e o [relatório de validação](https://github.com/ddcsilva/transcreve-ai/releases/download/v0.2.0/VALIDACAO.md).
 
 ### Executar pelo código-fonte
 
 Com o Git instalado, clone o repositório e entre na pasta do projeto.
 
 ```sh
-git clone https://github.com/ddcsilva/TranscreveAI.git
-cd TranscreveAI
+git clone https://github.com/ddcsilva/transcreve-ai.git
+cd transcreve-ai
 ```
 
 Use o [uv](https://docs.astral.sh/uv/) para instalar as versões registradas no repositório e abrir o aplicativo.
@@ -162,6 +162,6 @@ Em Linux sem tela, defina `QT_QPA_PLATFORM=offscreen`. A [integração contínua
 
 ## Origem e créditos
 
-O [histórico original](https://github.com/ddcsilva/TranscreveAI/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) registra o trabalho de Danilo Silva na fila de arquivos, na captura em tempo real e na análise de texto. O TranscreveAI usa [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/) e [Qt for Python](https://doc.qt.io/qtforpython-6/). A diarização usa [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html), o modelo de segmentação 3.0 do [pyannote.audio](https://github.com/pyannote/pyannote-audio) (CNRS) e o ERes2Net do [3D-Speaker](https://github.com/modelscope/3D-Speaker).
+O [histórico original](https://github.com/ddcsilva/transcreve-ai/commits/d6f14d67fc3347bee1863224b67e72435b97a6d5/) registra o trabalho de Danilo Silva na fila de arquivos, na captura em tempo real e na análise de texto. O TranscreveAI usa [Whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), [FFmpeg](https://ffmpeg.org/) e [Qt for Python](https://doc.qt.io/qtforpython-6/). A diarização usa [sherpa-onnx](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html), o modelo de segmentação 3.0 do [pyannote.audio](https://github.com/pyannote/pyannote-audio) (CNRS) e o ERes2Net do [3D-Speaker](https://github.com/modelscope/3D-Speaker).
 
 [Danilo Silva](https://github.com/ddcsilva) · [Licença MIT](LICENSE). Bibliotecas e modelos mantêm suas próprias licenças e condições de uso.
